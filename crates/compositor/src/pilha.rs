@@ -38,7 +38,9 @@ pub struct Pilha {
     /// Os mostrados (índices em `items`): todos, ou os que a busca acha.
     shown: Vec<usize>,
     thumbs: HashMap<PathBuf, Pixmap>,
-    rx: Option<mpsc::Receiver<(PathBuf, Option<Pixmap>)>>,
+    /// As miniaturas que são folhas de texto (sem moldura de foto).
+    pages: std::collections::HashSet<PathBuf>,
+    rx: Option<mpsc::Receiver<(PathBuf, Option<(Pixmap, bool)>)>>,
     pub hover: Option<StackPart>,
     /// O canto do painel (sem a sombra) e o tamanho dele.
     pub origin: Point<i32, Logical>,
@@ -184,6 +186,7 @@ impl Glove {
             items: Vec::new(),
             shown: Vec::new(),
             thumbs: HashMap::new(),
+            pages: Default::default(),
             rx: None,
             hover: None,
             origin: (0, 0).into(),
@@ -221,12 +224,19 @@ impl Glove {
         p.dir_mtime = std::fs::metadata(&p.dir).and_then(|m| m.modified()).ok();
         self.pilha_place(p);
         let falta: Vec<PathBuf> =
-            p.items.iter().take(MINIATURAS).filter(|(path, _, dir)| !dir && e_imagem(path) && !p.thumbs.contains_key(path)).map(|(path, _, _)| path.clone()).collect();
+            p.items.iter().take(MINIATURAS).filter(|(path, _, dir)| !dir && !p.thumbs.contains_key(path)).map(|(path, _, _)| path.clone()).collect();
         if !falta.is_empty() && p.rx.is_none() {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 for path in falta {
-                    let t = miniatura(&path);
+                    // Imagens: a foto reduzida; texto e código: a folha com o começo.
+                    let t = if e_imagem(&path) {
+                        miniatura(&path).map(|t| (t, false))
+                    } else if glove_paint::textpage::is_text(&path) {
+                        glove_paint::textpage::render_file(&path, THUMB).map(|t| (t, true))
+                    } else {
+                        None
+                    };
                     if tx.send((path, t)).is_err() {
                         break;
                     }
@@ -475,7 +485,10 @@ impl Glove {
         if let Some(rx) = &p.rx {
             loop {
                 match rx.try_recv() {
-                    Ok((path, Some(t))) => {
+                    Ok((path, Some((t, page)))) => {
+                        if page {
+                            p.pages.insert(path.clone());
+                        }
                         p.thumbs.insert(path, t);
                     }
                     Ok((_, None)) => {}
@@ -518,7 +531,7 @@ impl Glove {
         let key = h.finish();
         if p.tex.is_none() || p.key != key {
             let title = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr!("Downloads").to_string());
-            let entry = |(path, name, dir): &(PathBuf, String, bool)| StackEntry { icon: icons::file_icon(path, *dir), name: name.clone(), thumb: p.thumbs.get(path) };
+            let entry = |(path, name, dir): &(PathBuf, String, bool)| StackEntry { icon: icons::file_icon(path, *dir), name: name.clone(), thumb: p.thumbs.get(path), page: p.pages.contains(path) };
             p.tex = if p.fan {
                 let entries: Vec<StackEntry> = p.items.iter().map(entry).collect();
                 chrome::stack_fan(&self.fonts, &entries, p.slots, p.bend, p.off, t, p.hover, sc).map(to_tex)

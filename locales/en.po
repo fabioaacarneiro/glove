@@ -6903,3 +6903,21 @@ msgstr "Base system"
 
 msgid "Ethernet: Conectado"
 msgstr "Ethernet: Connected"
+
+msgid "Animar transições nas janelas"
+msgstr "Animate transitions in windows"
+
+msgid "Trocar de visão e abrir pastas no Arquivos com movimento."
+msgstr "Switching views and opening folders in Files move smoothly."
+
+msgid "Desligado enquanto \"Reduzir efeitos\" estiver ligado."
+msgstr "Off while \"Reduce effects\" is on."
+
+msgid "Escreva um nome para a pasta."
+msgstr "Type a name for the folder."
+
+msgid "Nova Pasta"
+msgstr "New Folder"
+
+msgid "Nome da nova pasta:"
+msgstr "Name of the new folder:"

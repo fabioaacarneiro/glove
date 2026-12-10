@@ -736,17 +736,31 @@ impl Glove {
         let sc = self.scale() as f32;
         let tgen = self.theme_gen;
         // Each icon checked in place: no copy of the list nor text built each frame.
+        let mut pages_pending = false;
         let desk = &mut self.desk;
         for it in &desk.items {
             let selected = desk.selected.contains(&it.path);
             let hot = desk.hot.as_ref() == Some(&it.path);
             let rename = desk.rename.as_ref().filter(|r| r.0 == it.path).map(|r| (r.1.as_str(), r.2));
+            // Arquivos de texto: a folha com o começo do arquivo (feita numa thread).
+            let page = match it.kind {
+                DeskKind::File if style.icon >= glove_paint::textpage::MIN_SIZE => match glove_paint::textpage::cached(&it.path, glove_paint::textpage::stamp(it.modified, it.size), (style.icon * sc).round() as u32) {
+                    glove_paint::textpage::Lookup::Ready(pm) => Some(pm),
+                    glove_paint::textpage::Lookup::Pending => {
+                        pages_pending = true;
+                        None
+                    }
+                    glove_paint::textpage::Lookup::NotText => None,
+                },
+                _ => None,
+            };
             let key = {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 // The icon (it has no Hash) through its Debug text, written straight into the hasher.
                 let _ = std::fmt::Write::write_fmt(&mut HashText(&mut h), format_args!("{:?}", it.icon));
                 (&it.name, it.link, it.label, selected, hot, &rename, tgen, sc.to_bits()).hash(&mut h);
+                (page.is_some(), it.modified, it.size).hash(&mut h);
                 (style.icon.to_bits(), style.text.to_bits(), style.right).hash(&mut h);
                 h.finish()
             };
@@ -754,9 +768,13 @@ impl Glove {
                 continue;
             }
             let tag = glove_config::arquivos::LABEL_COLORS.get((it.label as usize).wrapping_sub(1)).map(|&(r, g, b)| glove_paint::draw::rgba(r, g, b, 255));
-            if let Some(c) = chrome::desk_icon(&self.fonts, &self.theme, &style, it.icon, it.link, &it.name, tag, selected, hot, rename, sc) {
+            if let Some(c) = chrome::desk_icon(&self.fonts, &self.theme, &style, it.icon, it.link, &it.name, tag, selected, hot, rename, page.as_deref(), sc) {
                 desk.texs.insert(it.path.clone(), (key, to_tex(c)));
             }
+        }
+        // Folhas de texto ainda sendo feitas: outro quadro para mostrá-las quando prontas.
+        if pages_pending {
+            self.dirty = true;
         }
         // Retângulo de escolher.
         match self.desk.rubber {
@@ -1457,12 +1475,7 @@ impl Glove {
 
     fn desk_new_folder(&mut self) {
         let dir = self.desk.dir.clone();
-        let mut name = tr!("Pasta sem título").to_string();
-        let mut n = 2;
-        while dir.join(&name).exists() {
-            name = tr!("Pasta sem título {}", n);
-            n += 1;
-        }
+        let name = glove_config::arquivos::untitled_folder_name(&dir);
         let path = dir.join(&name);
         if std::fs::create_dir(&path).is_err() {
             return;

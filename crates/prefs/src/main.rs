@@ -1062,6 +1062,19 @@ impl Prefs {
             ui.small(tr!("Sem animações, sem ampliação do Dock e sem sombras."));
         });
         ui.space(4.0);
+        let mut anim = self.config.appearance.window_animations;
+        ui.form_row("", LW, |ui| {
+            if ui.checkbox(&mut anim, tr!("Animar transições nas janelas")) {
+                self.config.appearance.window_animations = anim;
+                glove_config::set_window_animations(anim);
+                self.save();
+            }
+            ui.small(tr!("Trocar de visão e abrir pastas no Arquivos com movimento."));
+            if reduce {
+                ui.small(tr!("Desligado enquanto \"Reduzir efeitos\" estiver ligado."));
+            }
+        });
+        ui.space(4.0);
         let mut cpu = self.config.appearance.cpu_drawing;
         ui.form_row("", LW, |ui| {
             if ui.checkbox(&mut cpu, tr!("Desenhar sem a placa de vídeo")) {

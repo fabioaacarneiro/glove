@@ -5,6 +5,7 @@ mod appimage;
 mod abas;
 mod apps;
 mod info;
+mod new_folder;
 mod mesa;
 mod ops;
 mod preferencias;
@@ -21,10 +22,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use glove_ui::{
-    paint::{draw::*, icons::{self, Icon}, Color, Theme, Variant},
+    paint::{draw::*, icons::{self, Icon}, textpage, Color, Theme, Variant},
     run,
     ui::Key,
-    App, Column, Glyph, Menu, MenuItem, Rect, TableRow, TableState, TableStyle, Ui, WindowOptions, SCROLLBAR_W, SEARCH_H, SEGMENT_H, SEGMENT_W,
+    App, Column, Glyph, Menu, MenuItem, Rect, TableRow, TableState, TableStyle, Transition, Ui, WindowOptions, SCROLLBAR_W, SEARCH_H, SEGMENT_H, SEGMENT_W,
 };
 
 /// Barra de ferramentas em metal, emendada no título (como no Tiger).
@@ -38,7 +39,8 @@ const GEAR_MENU_X: f32 = 12.0 + 5.0 * SEGMENT_W + 24.0;
 /// Faixa de baixo em metal, com o status.
 const BOTTOM_H: f32 = 22.0;
 /// Barra lateral com discos e lugares.
-const SIDEBAR_W: f32 = 170.0;
+const SIDEBAR_MIN: f32 = 120.0;
+const SIDEBAR_MAX: f32 = 400.0;
 /// Linhas da barra lateral (ícones de 24, como no Tiger).
 const SIDE_ROW: f32 = 30.0;
 /// Margem de metal em volta dos painéis (lateral e conteúdo) e entre eles.
@@ -50,7 +52,15 @@ const SPRING_MS: u64 = 900;
 /// The folder under what is being dragged is marked after this long (the drop goes in it
 /// at once all the same).
 const MARK_MS: u64 = 180;
-const COL_W: f32 = 200.0;
+const COL_MIN: f32 = 140.0;
+const COL_MAX: f32 = 600.0;
+/// Transições (ver `Transition`): trocar de visão, navegar, o triângulo da Lista e a
+/// rolagem da visão em Colunas.
+const FADE_MS: u64 = 180;
+const SLIDE_MS: u64 = 200;
+const SLIDE_PX: f32 = 24.0;
+const CASCADE_MS: u64 = 200;
+const COL_SCROLL_MS: u64 = 220;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -124,7 +134,14 @@ impl Entry {
     }
     /// Desenha o ícone (com a marca de atalho, se for um link).
     fn draw_icon(&self, c: &mut glove_ui::paint::draw::Canvas, fonts: &glove_ui::paint::Fonts, x: f32, y: f32, s: f32) {
-        icons::draw(c, fonts, self.icon(), x, y, s, None);
+        // Texto e código, a partir de 32 pontos: a folha com o começo do arquivo e a
+        // extensão (feita numa thread; até ficar pronta, o ícone de sempre).
+        let page = matches!(self.kind, Kind::Text | Kind::Code | Kind::Other)
+            && s >= textpage::MIN_SIZE
+            && textpage::draw_cached(c, &self.path, textpage::stamp(self.modified, self.size), x, y, s);
+        if !page {
+            icons::draw(c, fonts, self.icon(), x, y, s, None);
+        }
         if self.link {
             icons::alias_badge(c, x, y, s);
         }
@@ -680,6 +697,24 @@ struct Files {
     mounts: (Option<std::time::Instant>, Vec<glove_config::discos::Mount>),
     /// Olhada Rápida (Espaço).
     ql: quicklook::QuickLook,
+    /// A janela da Nova Pasta, aberta.
+    new_folder: Option<new_folder::NewFolder>,
+    /// A tabela da Lista (guarda o arraste das divisórias entre os quadros).
+    list_table: TableState,
+    /// Arrastando a divisória da barra lateral (largura no começo, x no começo).
+    side_drag: Option<(f32, f32)>,
+    /// Larguras das colunas da visão em Colunas (por pasta) e o arraste de uma borda.
+    col_widths: HashMap<PathBuf, f32>,
+    col_drag: Option<(PathBuf, f32, f32)>,
+    /// Rolagem mostrada da visão em Colunas: de onde, para onde e o andamento.
+    col_scroll: (f32, f32, Transition),
+    /// Transição do conteúdo (troca de visão e navegação; `dir` é o sentido do deslize).
+    trans: Transition,
+    last_view: View,
+    last_base: PathBuf,
+    nav_dir: f32,
+    /// O triângulo da Lista: a pasta que abre (true) ou fecha e o andamento.
+    cascade: Option<(PathBuf, bool, Transition)>,
     /// Abas guardadas (vazio = uma aba só) e qual está na frente.
     abas: Vec<abas::Aba>,
     aba: usize,
@@ -731,6 +766,17 @@ impl Files {
             ctx_sub: None,
             mounts: (None, Vec::new()),
             ql: Default::default(),
+            new_folder: None,
+            list_table: TableState::default(),
+            side_drag: None,
+            col_widths: HashMap::new(),
+            col_drag: None,
+            col_scroll: (0.0, 0.0, Transition::default()),
+            trans: Transition::default(),
+            last_view: View::List,
+            last_base: PathBuf::new(),
+            nav_dir: 1.0,
+            cascade: None,
             abas: Vec::new(),
             aba: 0,
             spring: None,
@@ -1192,6 +1238,7 @@ impl Files {
         self.recent.truncate(8);
         self.back.push(self.base.clone());
         self.forward.clear();
+        self.nav_dir = 1.0;
         self.set_base(p);
     }
 
@@ -1204,6 +1251,7 @@ impl Files {
 
     fn go_back(&mut self) {
         if let Some(p) = self.back.pop() {
+            self.nav_dir = -1.0;
             self.forward.push(self.base.clone());
             self.set_base(p);
         }
@@ -1211,6 +1259,7 @@ impl Files {
 
     fn go_forward(&mut self) {
         if let Some(p) = self.forward.pop() {
+            self.nav_dir = 1.0;
             self.back.push(self.base.clone());
             self.set_base(p);
         }
@@ -1258,21 +1307,31 @@ impl Files {
         self.list(&dir).ok()?.iter().find(|e| e.path == sel).cloned()
     }
 
-    fn new_folder(&mut self) {
+    fn new_folder(&mut self, ui: &mut Ui) {
         let dir = match (self.view, self.selected_entry()) {
             (View::Columns, Some(e)) if e.kind == Kind::Folder => e.path,
             _ => self.current(),
         };
-        let mut name = tr!("Pasta sem título").to_string();
-        let mut n = 2;
-        while dir.join(&name).exists() {
-            name = tr!("Pasta sem título {}", n);
-            n += 1;
-        }
-        match std::fs::create_dir(dir.join(&name)) {
-            Ok(()) => self.message = None,
-            Err(e) => self.message = Some(tr!("Não foi possível criar a pasta: {}", e)),
-        }
+        self.ask_new_folder(ui, dir);
+    }
+
+    /// Largura da barra lateral (Preferências, [files]).
+    fn sidebar_w(&self) -> f32 {
+        self.cfg.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+    }
+
+    /// Largura da coluna de `dir` na visão em Colunas (a última escolhida vale para as novas).
+    fn col_w(&self, dir: &Path) -> f32 {
+        self.col_widths.get(dir).copied().unwrap_or(self.cfg.column_width).clamp(COL_MIN, COL_MAX)
+    }
+
+    /// Guarda as larguras (barra lateral, colunas) no config.toml.
+    fn save_widths(&self) {
+        let mut c = glove_config::Config::load();
+        c.files.sidebar_width = self.cfg.sidebar_width;
+        c.files.list_widths = self.cfg.list_widths.clone();
+        c.files.column_width = self.cfg.column_width;
+        let _ = c.save();
     }
 
     fn trash_selected(&mut self) {
@@ -1819,6 +1878,29 @@ impl Files {
         v
     }
 
+    /// A faixa entre a barra lateral e o conteúdo: arrastada, muda a largura da lateral
+    /// (120 a 400 pontos), guardada ao soltar.
+    fn sidebar_divider(&mut self, ui: &mut Ui, grab: Rect) {
+        let r = ui.hit(grab);
+        if r.hover || r.down {
+            ui.set_cursor(glove_ui::Cursor::ColResize);
+        }
+        if r.pressed {
+            self.side_drag = Some((self.sidebar_w(), ui.pointer().0));
+        }
+        if r.down {
+            if let Some((w0, x0)) = self.side_drag {
+                let nw = (w0 + ui.pointer().0 - x0).clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
+                if nw != self.cfg.sidebar_width {
+                    self.cfg.sidebar_width = nw;
+                    ui.redraw = true;
+                }
+            }
+        } else if self.side_drag.take().is_some() {
+            self.save_widths();
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
         // Moderno: fundo cinza-claro, ícones de contorno na cor de destaque e a
         // escolhida numa pílula cinza (o texto não fica branco).
@@ -1926,23 +2008,70 @@ impl Files {
 
     fn columns_view(&mut self, ui: &mut Ui, area: Rect) {
         ui.c.fill_rect(area.x, area.y, area.w, area.h, &solid(Color::WHITE));
-        // Mostra as últimas colunas que cabem (+ a de detalhes, se houver arquivo).
+        // As colunas lado a lado, cada uma com a sua largura; a visão rola (suave) para
+        // mostrar as últimas que cabem (+ a de detalhes, se houver arquivo).
         let sel = self.selected_entry();
         let preview = sel.as_ref().is_some_and(|e| e.kind != Kind::Folder);
-        let total = self.columns.len() + preview as usize;
-        let fit = ((area.w / COL_W).floor() as usize).max(1);
-        let first = total.saturating_sub(fit);
         let cols = self.columns.clone();
-        let mut x = area.x;
-        for (ci, dir) in cols.iter().enumerate().skip(first) {
-            let r = Rect::new(x, area.y, COL_W, area.h);
-            self.column(ui, ci, dir, r);
-            ui.c.vline(x + COL_W - 1.0, area.y, area.h, rgba(190, 190, 196, 255));
-            x += COL_W;
+        let widths: Vec<f32> = cols.iter().map(|d| self.col_w(d)).collect();
+        let total: f32 = widths.iter().sum::<f32>() + if preview { COL_MIN.max(self.cfg.column_width) } else { 0.0 };
+        let target = (total - area.w).max(0.0);
+        // Alvo novo: a rolagem corre até ele (sem animações, vai direto).
+        let (from, to, mut t) = self.col_scroll;
+        let shown_now = from + (to - from) * glove_ui::transition::ease_out(t.progress());
+        if (target - to).abs() > 0.5 {
+            t.begin(std::time::Duration::from_millis(COL_SCROLL_MS), 0.0);
+            self.col_scroll = (shown_now, target, t);
+        }
+        let (from, to, mut t) = self.col_scroll;
+        let k = t.tick(ui);
+        self.col_scroll.2 = t;
+        let off = (from + (to - from) * k).round();
+        let old_clip = ui.c.clip();
+        let sc = ui.c.scale;
+        ui.c.set_clip(Some([(area.x * sc).floor() as i32, (area.y * sc).floor() as i32, ((area.x + area.w) * sc).ceil() as i32, ((area.y + area.h) * sc).ceil() as i32]));
+        let mut x = area.x - off;
+        let mut borders = Vec::new();
+        for (ci, dir) in cols.iter().enumerate() {
+            let cw = widths[ci];
+            if x + cw > area.x && x < area.x + area.w {
+                let r = Rect::new(x, area.y, cw, area.h);
+                self.column(ui, ci, dir, r);
+                ui.c.vline(x + cw - 1.0, area.y, area.h, rgba(190, 190, 196, 255));
+                borders.push((dir.clone(), x + cw, cw));
+            }
+            x += cw;
         }
         if preview {
             if let Some(e) = sel {
-                self.preview(ui, &e, Rect::new(x, area.y, (area.x + area.w - x).max(COL_W), area.h));
+                self.preview(ui, &e, Rect::new(x, area.y, (area.x + area.w - x).max(COL_MIN), area.h));
+            }
+        }
+        ui.c.set_clip(old_clip);
+        // A borda direita de cada coluna: arrastada, muda a largura dela (e a das novas).
+        for (dir, bx, cw) in borders {
+            if bx < area.x + 2.0 || bx > area.x + area.w {
+                continue;
+            }
+            let r = ui.hit(Rect::new(bx - 4.0, area.y, 7.0, area.h));
+            if r.hover || r.down {
+                ui.set_cursor(glove_ui::Cursor::ColResize);
+            }
+            if r.pressed {
+                self.col_drag = Some((dir.clone(), cw, ui.pointer().0));
+            }
+            if r.down {
+                if let Some((d, w0, x0)) = self.col_drag.clone().filter(|d| d.0 == dir) {
+                    let nw = (w0 + ui.pointer().0 - x0).clamp(COL_MIN, COL_MAX).round();
+                    if nw != self.col_w(&d) {
+                        self.col_widths.insert(d, nw);
+                        self.cfg.column_width = nw;
+                        ui.redraw = true;
+                    }
+                }
+            } else if self.col_drag.as_ref().is_some_and(|d| d.0 == dir) {
+                self.col_drag = None;
+                self.save_widths();
             }
         }
     }
@@ -2245,6 +2374,31 @@ impl Files {
         (entries, rows)
     }
 
+    /// Durante a cascata do triângulo: as linhas da Lista só com os itens da pasta que
+    /// já entraram (ou que ainda não saíram). `None` = sem cascata (as linhas como estão).
+    fn cascade_rows(&mut self, ui: &mut Ui, ready: &(Vec<Entry>, Vec<TableRow>)) -> Option<(Vec<Entry>, Vec<TableRow>)> {
+        let (p, opening, mut t) = self.cascade.clone()?;
+        let k = t.tick(ui);
+        if !t.running() {
+            self.cascade = None;
+            if !opening {
+                self.expanded.remove(&p);
+                self.list_rows_cache = None;
+                ui.redraw = true;
+            }
+            return None;
+        }
+        self.cascade = Some((p.clone(), opening, t));
+        let Some(i) = ready.0.iter().position(|e| e.path == p) else { return None };
+        let depth = ready.1[i].depth;
+        let n = ready.1[i + 1..].iter().take_while(|r| r.depth > depth).count();
+        let show = cascade_count(n, if opening { k } else { 1.0 - k });
+        let keep = |j: usize| j <= i || j > i + n || j - i <= show;
+        let entries = ready.0.iter().enumerate().filter(|(j, _)| keep(*j)).map(|(_, e)| e.clone()).collect();
+        let rows = ready.1.iter().enumerate().filter(|(j, _)| keep(*j)).map(|(_, r)| r.clone()).collect();
+        Some((entries, rows))
+    }
+
     fn list_view(&mut self, ui: &mut Ui, area: Rect) {
         let dir = self.current();
         if let Err(e) = self.list(&dir) {
@@ -2262,16 +2416,26 @@ impl Files {
                 v
             }
         };
-        let (entries, rows) = (&ready.0, &ready.1);
+        // O triângulo: os itens da pasta entram (ou saem) em cascata.
+        let cascaded;
+        let (entries, rows) = match self.cascade_rows(ui, &ready) {
+            Some(v) => {
+                cascaded = v;
+                (&cascaded.0, &cascaded.1)
+            }
+            None => (&ready.0, &ready.1),
+        };
         let cols = [
-            Column::new(tr!("Nome"), 0.45),
+            Column::new(tr!("Nome"), 0.45).min_w(120.0),
             Column::new(tr!("Data de modificação"), 0.25),
             Column::new(tr!("Tamanho"), 0.12).right(),
             Column::new(if searching { tr!("Onde") } else { tr!("Tipo") }, 0.18),
         ];
         let sel = self.selected.as_ref().and_then(|s| entries.iter().position(|e| &e.path == s));
-        let mut state = TableState::sorted_by(self.list_sort.0, self.list_sort.1);
+        let mut state = std::mem::take(&mut self.list_table);
+        state.sort = Some(self.list_sort);
         state.scroll = *self.scroll.get(&dir).unwrap_or(&0.0);
+        state.widths = self.cfg.list_widths.clone();
         // O Arquivos não usa linhas alternadas (como o Finder).
         // As outras escolhidas (Ctrl/Shift + clique) também ficam destacadas.
         let also: Vec<usize> = self.extra.iter().filter_map(|p| entries.iter().position(|e| &e.path == p)).collect();
@@ -2281,6 +2445,17 @@ impl Files {
             ui.redraw = true;
         }
         self.scroll.insert(dir.clone(), state.scroll);
+        // Divisórias do cabeçalho arrastadas: as larguras novas (guardadas ao soltar).
+        if state.widths != self.cfg.list_widths {
+            self.cfg.list_widths = state.widths.clone();
+        }
+        if r.resized {
+            self.save_widths();
+        }
+        let state = {
+            self.list_table = state.clone();
+            state
+        };
         // Linha sob o ponto (botão direito e campo de renomear).
         let row_top = |i: usize| area.y + glove_ui::TABLE_HEADER_H + i as f32 * ROW_H - state.scroll;
         if ui.right_clicked(area) {
@@ -2312,12 +2487,23 @@ impl Files {
                 ui.redraw = true;
             }
         }
-        // Triângulo: abre ou fecha a pasta no lugar.
+        // Triângulo: abre ou fecha a pasta no lugar (os itens entram ou saem em cascata;
+        // ao fechar, a pasta só sai das abertas quando a cascata termina).
         if let Some(i) = r.toggled {
             let p = entries[i].path.clone();
-            if !self.expanded.remove(&p) {
-                self.expanded.insert(p);
+            if let Some((q, false, _)) = self.cascade.take() {
+                self.expanded.remove(&q);
             }
+            let opening = !self.expanded.contains(&p);
+            self.expanded.insert(p.clone());
+            let mut t = Transition::default();
+            t.begin(std::time::Duration::from_millis(CASCADE_MS), 0.0);
+            if t.running() {
+                self.cascade = Some((p, opening, t));
+            } else if !opening {
+                self.expanded.remove(&p);
+            }
+            self.list_rows_cache = None;
             ui.redraw = true;
         }
         // Arrastando algo sobre a lista: a pasta sob o mouse é o destino (sem ela, a
@@ -2594,7 +2780,7 @@ impl Files {
             "new-window" => {
                 let _ = launch(&mut std::process::Command::new(sibling("glove-files")).arg(self.cfg.new_window_dir()));
             }
-            "new-folder" => self.new_folder(),
+            "new-folder" => self.new_folder(ui),
             "quicklook" => self.toggle_quicklook(ui),
             "open" => {
                 let all = self.all_selected();
@@ -2841,6 +3027,9 @@ impl App for Files {
         if id == quicklook::QL_WIN {
             self.ql.open = false;
         }
+        if id == new_folder::NEW_FOLDER_WIN {
+            self.new_folder = None;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui) {
@@ -2848,7 +3037,15 @@ impl App for Files {
             self.quicklook_ui(ui);
             return;
         }
+        if ui.window_id() == new_folder::NEW_FOLDER_WIN {
+            self.new_folder_ui(ui);
+            return;
+        }
         self.keyboard(ui);
+        // Folhas de texto sendo feitas: um quadro daqui a pouco para mostrá-las.
+        if textpage::pending() {
+            ui.wake_after(std::time::Duration::from_millis(80));
+        }
         let title = display_name(&self.current());
         if title != self.last_title {
             ui.set_title(&title);
@@ -2893,9 +3090,10 @@ impl App for Files {
         // fica embaixo dos painéis brancos).
         let metal = Theme::new(Variant::Metal);
         let (mt, mb) = (darken(metal.metal_bottom, 0.03), darken(metal.metal_bottom, 0.04));
-        let side_w = if self.bare { 0.0 } else { SIDEBAR_W };
-        let x0 = if self.bare { PANE_M } else { SIDEBAR_W + PANE_GAP / 2.0 };
-        let strips: Vec<(f32, f32)> = if self.bare { vec![(0.0, PANE_M), (w - PANE_M, PANE_M)] } else { vec![(0.0, PANE_M), (SIDEBAR_W - PANE_GAP / 2.0, PANE_GAP), (w - PANE_M, PANE_M)] };
+        let sw = self.sidebar_w().min((w - 200.0).max(SIDEBAR_MIN));
+        let side_w = if self.bare { 0.0 } else { sw };
+        let x0 = if self.bare { PANE_M } else { sw + PANE_GAP / 2.0 };
+        let strips: Vec<(f32, f32)> = if self.bare { vec![(0.0, PANE_M), (w - PANE_M, PANE_M)] } else { vec![(0.0, PANE_M), (sw - PANE_GAP / 2.0, PANE_GAP), (w - PANE_M, PANE_M)] };
         for (sx, sw) in strips {
             if ui.theme.modern {
                 // Moderno: sem moldura; à esquerda o cinza da lateral, à direita o branco da lista.
@@ -2919,10 +3117,46 @@ impl App for Files {
         if smart::is_smart(&self.base) {
             area = self.search_bar(ui, area);
         }
+        if !self.bare {
+            self.sidebar_divider(ui, Rect::new(sw - PANE_GAP / 2.0 - 2.0, top, PANE_GAP + 4.0, body_h));
+        }
+        // Transições: outra visão esmaece; outra pasta esmaece deslizando (da direita ao
+        // avançar, da esquerda ao voltar).
+        if self.view != self.last_view {
+            self.last_view = self.view;
+            self.trans.begin(std::time::Duration::from_millis(FADE_MS), 0.0);
+            self.last_base = self.base.clone();
+        } else if self.base != self.last_base {
+            let first = self.last_base.as_os_str().is_empty();
+            self.last_base = self.base.clone();
+            if !first {
+                self.trans.begin(std::time::Duration::from_millis(SLIDE_MS), self.nav_dir);
+            }
+        }
+        let k = self.trans.tick(ui);
+        let shift = (1.0 - k) * SLIDE_PX * self.trans.dir;
+        let old_clip = ui.c.clip();
+        if shift.abs() > 0.01 {
+            let sc = ui.c.scale;
+            ui.c.set_clip(Some([(area.x * sc).floor() as i32, (area.y * sc).floor() as i32, ((area.x + area.w) * sc).ceil() as i32, ((area.y + area.h) * sc).ceil() as i32]));
+        }
+        let view_area = Rect::new(area.x + shift, area.y, area.w, area.h);
         match self.view {
-            View::Columns => self.columns_view(ui, area),
-            View::List => self.list_view(ui, area),
-            View::Icons => self.icons_view(ui, area),
+            View::Columns => self.columns_view(ui, view_area),
+            View::List => self.list_view(ui, view_area),
+            View::Icons => self.icons_view(ui, view_area),
+        }
+        if shift.abs() > 0.01 {
+            ui.c.set_clip(old_clip);
+            // A faixa que o deslize descobriu.
+            let (gx, gw) = if shift > 0.0 { (area.x, shift) } else { (area.x + area.w + shift, -shift) };
+            let bg = if self.view == View::Icons { self.cfg.background_rgb() } else { None }.unwrap_or((255, 255, 255));
+            ui.c.fill_rect(gx, area.y, gw, area.h, &solid(rgba(bg.0, bg.1, bg.2, 255)));
+        }
+        if k < 1.0 {
+            let bg = if self.view == View::Icons { self.cfg.background_rgb() } else { None }.unwrap_or((255, 255, 255));
+            let a = ((1.0 - k) * 255.0).round() as u8;
+            ui.c.fill_rect(area.x, area.y, area.w, area.h, &solid(rgba(bg.0, bg.1, bg.2, a)));
         }
         // Contorno dos painéis (no Moderno, só a linha entre a lateral e a lista).
         if ui.theme.modern {
@@ -3175,6 +3409,25 @@ fn name_without_extension(name: &str, folder: bool) -> usize {
 /// Tira do cache as pastas que não estão na tela (`keep`).
 fn trim_listing<V>(cache: &mut HashMap<PathBuf, V>, keep: impl Fn(&Path) -> bool) {
     cache.retain(|p, _| keep(p));
+}
+
+/// Quantos dos `n` itens de uma pasta aparecem com a cascata em `k` (0 a 1).
+fn cascade_count(n: usize, k: f32) -> usize {
+    ((n as f32 * k.clamp(0.0, 1.0)).ceil() as usize).min(n)
+}
+
+#[cfg(test)]
+mod cascade_tests {
+    use super::cascade_count;
+
+    #[test]
+    fn grows_with_the_progress() {
+        assert_eq!(cascade_count(10, 0.0), 0);
+        assert_eq!(cascade_count(10, 0.05), 1);
+        assert_eq!(cascade_count(10, 0.5), 5);
+        assert_eq!(cascade_count(10, 1.0), 10);
+        assert_eq!(cascade_count(0, 0.7), 0);
+    }
 }
 
 #[cfg(test)]
