@@ -39,9 +39,22 @@ fn upgrade_all() -> Option<&'static str> {
     }
 }
 
+/// O que o apt tem para atualizar, com as listas buscadas agora (sem senha): o apt baixa
+/// os índices dos repositórios numa pasta do usuário (~/.cache/glove/apt, começando pelas
+/// listas do sistema, se forem mais novas) e confere as assinaturas com as chaves do
+/// sistema. As listas do sistema não mudam; o Aplicar as atualiza como administrador.
+const APT_CHECK: &str = r#"D="${XDG_CACHE_HOME:-$HOME/.cache}/glove/apt"
+mkdir -p "$D/lists/partial" "$D/cache/archives/partial"
+for f in /var/lib/apt/lists/*_*; do
+  [ -f "$f" ] && [ "$f" -nt "$D/lists/${f##*/}" ] && cp -p "$f" "$D/lists/"
+done
+O="-o Dir::State::Lists=$D/lists -o Dir::Cache=$D/cache -o Debug::NoLocking=1 -o APT::Sandbox::User=$(id -un)"
+timeout 120 apt-get update -qq $O >/dev/null 2>&1
+apt list --upgradable $O 2>/dev/null"#;
+
 fn find_package_manager() -> Option<(&'static str, &'static str)> {
     if has("apt") {
-        Some(("apt list --upgradable 2>/dev/null", "sudo apt update && sudo apt full-upgrade"))
+        Some((APT_CHECK, "sudo apt update && sudo apt full-upgrade"))
     } else if has("checkupdates") {
         Some(("checkupdates", "sudo pacman -Syu"))
     } else if has("dnf") {
@@ -71,8 +84,6 @@ pub fn parse_updates(text: &str) -> Vec<String> {
 /// O que o painel está fazendo como administrador.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
-    /// Buscar Atualizações: `apt update` (os repositórios de novo).
-    Verificar,
     /// Aplicar Atualizações: everything in the list, the system's and the Glove's.
     Aplicar,
     /// Acrescentar o repositório do Glove (fora do Glove OS).
@@ -184,7 +195,6 @@ impl Atualizacao {
         let apt = "DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -y";
         let sh = |c: String| vec!["sh".to_string(), "-c".to_string(), c];
         Some(match op {
-            Op::Verificar => sh("apt-get update".into()),
             // apt: the lists again (the Glove's repository with the others) and everything.
             Op::Aplicar => match upgrade_all() {
                 None => sh(format!("apt-get update && {apt} full-upgrade")),
@@ -206,7 +216,6 @@ impl Atualizacao {
             return;
         };
         let what = match op {
-            Op::Verificar => tr!("Procurar atualizações."),
             Op::Aplicar => tr!("Instalar as atualizações."),
             Op::Repositorio => tr!("Adicionar o repositório do Glove."),
         };
@@ -225,7 +234,6 @@ impl Atualizacao {
     fn start(&mut self, op: Op, args: Vec<String>, password: Option<String>) {
         self.progress = 0.0;
         self.fase = match op {
-            Op::Verificar => tr!("Procurando atualizações…").into(),
             Op::Repositorio => tr!("Adicionando o repositório…").into(),
             Op::Aplicar if !Self::com_andamento(op) => tr!("Baixando e instalando…").into(),
             Op::Aplicar => tr!("Preparando…").into(),
@@ -270,7 +278,6 @@ impl Atualizacao {
                 self.msg = Some(tr!("Outro programa está instalando agora (talvez a atualização automática do sistema). Tente de novo em alguns minutos.").into());
             }
             (_, Err(e)) => self.msg = Some(tr!("Não deu certo: {}", e)),
-            (Op::Verificar, Ok(())) => self.msg = None,
             (Op::Repositorio, Ok(())) => self.msg = Some(tr!("Repositório do Glove adicionado.").into()),
             (Op::Aplicar, Ok(())) => {
                 let glove_mudou = self.glove_nova().is_some() || self.list.as_ref().is_some_and(|l| l.iter().any(|p| is_glove_package(p.split_whitespace().next().unwrap_or(""))));
@@ -327,7 +334,7 @@ impl Atualizacao {
             ui.small(tr!("Não achei o gerenciador de pacotes deste sistema (apt, pacman, dnf ou zypper)."));
             return;
         };
-        let apt = package_manager().is_some_and(|p| p.0.starts_with("apt"));
+        let apt = package_manager().is_some_and(|p| p.0 == APT_CHECK);
         let busy = self.job.is_some();
         let glove = self.glove_nova().cloned();
         let packages = self.list.clone().unwrap_or_default();
@@ -378,10 +385,10 @@ impl Atualizacao {
         if ui.default_button(label) {
             if aplicar {
                 self.como_admin(Op::Aplicar);
-            } else if apt {
-                self.como_admin(Op::Verificar);
             } else {
+                // Buscar de novo (a busca também roda sozinha ao abrir o painel), sem senha.
                 self.glove = None;
+                self.list = None;
                 self.buscar_glove();
                 self.ler_lista();
             }
