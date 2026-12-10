@@ -60,8 +60,20 @@ pub fn staggered(k: f32, i: usize, n: usize) -> f32 {
 /// time), and its corner was rounded to the pixel, so it moved in steps.
 pub struct Sprite {
     pm: tiny_skia::Pixmap,
+    /// The picture's pixels and name for the GPU (which keeps it as a texture, sent once).
+    data: std::rc::Rc<Vec<u8>>,
+    id: u64,
     /// The side (icon) or the letter size (name) it was drawn at, in points.
     size: f32,
+}
+
+impl Sprite {
+    fn new(pm: tiny_skia::Pixmap, size: f32) -> Self {
+        // Every picture its own name: the GPU tells them apart by it.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = 0x6d6f_7270_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { data: std::rc::Rc::new(pm.data().to_vec()), id, pm, size }
+    }
 }
 
 /// The pictures of the items in the running transition (by path; the names apart).
@@ -87,7 +99,7 @@ fn icon_sprite(ui: &mut Ui, entry: &Entry, side: f32) -> Option<Sprite> {
     let pad = (side * PAD).ceil();
     let mut cv = Canvas::new(side + pad * 2.0, side + pad * 2.0, ui.c.scale)?;
     entry.draw_icon(&mut cv, ui.fonts, pad, pad, side);
-    Some(Sprite { pm: cv.pm, size: side })
+    Some(Sprite::new(cv.pm, side))
 }
 
 fn name_sprite(ui: &mut Ui, name: &str, px: f32, ink: Color) -> Option<Sprite> {
@@ -96,16 +108,13 @@ fn name_sprite(ui: &mut Ui, name: &str, px: f32, ink: Color) -> Option<Sprite> {
     let mut cv = Canvas::new(w + NAME_PAD * 2.0, h + NAME_PAD * 2.0, ui.c.scale)?;
     cv.dark_remap = ui.c.dark_remap;
     ui.fonts.draw(&mut cv, name, NAME_PAD, NAME_PAD + px * 1.2, px, false, ink);
-    Some(Sprite { pm: cv.pm, size: px })
+    Some(Sprite::new(cv.pm, px))
 }
 
 /// Draws a picture with its top left (of the content, past the margin) at `(x, y)` points,
 /// scaled by `f`, without rounding to the pixel.
 fn blit(ui: &mut Ui, sp: &Sprite, pad: f32, x: f32, y: f32, f: f32) {
-    let k = ui.c.scale;
-    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
-    let t = tiny_skia::Transform::from_scale(f, f).post_translate((x - pad * f) * k, (y - pad * f) * k);
-    ui.c.draw_pixmap_t(sp.pm.as_ref(), &paint, t);
+    ui.c.draw_sprite(sp.id, sp.pm.as_ref(), &sp.data, x - pad * f, y - pad * f, f);
 }
 
 /// Desenha cada item no lugar do momento, por cima da visão nova (que, durante o

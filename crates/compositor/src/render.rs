@@ -1315,8 +1315,11 @@ impl Glove {
         }
         // Arrastando entre apps: o ícone do app, colado ao cursor (antes dele na lista = por cima).
         if let Some(icon) = self.dnd_icon.as_ref().filter(|i| smithay::reexports::wayland_server::Resource::is_alive(*i)) {
-            // Um pouco abaixo e à direita da ponta da seta.
-            let loc = (pos + Point::<f64, Logical>::from((6.0, 6.0))).to_physical(sc).to_i32_round();
+            // Where the app placed it (the offset of its surface: the item held at the point
+            // where it was grabbed); without one, a little below and right of the arrow.
+            let delta = smithay::wayland::compositor::with_states(icon, |s| s.cached_state.get::<smithay::wayland::compositor::SurfaceAttributes>().current().buffer_delta);
+            let off = delta.map_or((6.0, 6.0), |d| (d.x as f64, d.y as f64));
+            let loc = (pos + Point::<f64, Logical>::from(off)).to_physical(sc).to_i32_round();
             out.extend(render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(renderer, icon, loc, sc, 0.9, Kind::Cursor).into_iter().map(GloveElement::Surface));
         }
         // Na borda de uma janela (ou redimensionando): a seta de duas pontas, no

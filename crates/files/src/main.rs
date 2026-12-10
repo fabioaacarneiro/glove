@@ -6,6 +6,7 @@ mod abas;
 mod apps;
 mod info;
 mod morph;
+mod places;
 mod new_folder;
 mod mesa;
 mod ops;
@@ -143,6 +144,27 @@ impl Entry {
         if self.link {
             icons::alias_badge(c, x, y, s);
         }
+    }
+}
+
+/// The icon view as drawn (see `icon_geom`).
+struct IconGeom {
+    dir: PathBuf,
+    cell: (f32, f32),
+    cells: Vec<(PathBuf, places::Place)>,
+}
+
+/// The icon sizes the zoom goes through (Ctrl+plus / Ctrl+minus) and its limits.
+const ICON_MIN: u32 = 16;
+const ICON_MAX: u32 = 256;
+const ICON_STEPS: [u32; 10] = [16, 24, 32, 48, 64, 80, 96, 128, 192, 256];
+
+/// The next size of the zoom up (`dir` > 0) or down from `s`.
+fn zoom_step(s: u32, dir: i32) -> u32 {
+    if dir > 0 {
+        ICON_STEPS.iter().copied().find(|&v| v > s).unwrap_or(ICON_MAX)
+    } else {
+        ICON_STEPS.iter().rev().copied().find(|&v| v < s).unwrap_or(ICON_MIN)
     }
 }
 
@@ -713,6 +735,17 @@ struct Files {
     spots: Vec<morph::Spot>,
     /// The pictures of the moving items (made once per transition).
     sprites: morph::Sprites,
+    /// Where the user left each item in the icon view (by folder).
+    places: places::Places,
+    /// The icon view as last drawn: folder, cell size and each item's cell. For dropping items where they fall.
+    icon_geom: Option<IconGeom>,
+    /// The drag that started in the icon view: where the mouse was and the cells of the
+    /// dragged items (a drop in the same folder moves them by as much as the mouse went).
+    drag_origin: Option<((f32, f32), Vec<(String, places::Place)>)>,
+    /// The icon size changed by the zoom and not saved yet (saved once the mouse is up).
+    zoom_unsaved: bool,
+    /// The next frame moves the items to their new places (zoom, Clean Up).
+    morph_req: bool,
     /// Os itens estão se movendo: as visões não desenham os ícones e os nomes (quem os
     /// desenha é a transição, no lugar do momento).
     morphing: bool,
@@ -780,6 +813,11 @@ impl Files {
             morph: Transition::default(),
             morph_from: HashMap::new(),
             sprites: morph::Sprites::default(),
+            places: places::Places::default(),
+            icon_geom: None,
+            drag_origin: None,
+            zoom_unsaved: false,
+            morph_req: false,
             spots: Vec::new(),
             morphing: false,
             last_view: View::List,
@@ -1012,6 +1050,46 @@ impl Files {
         self.drop_since.as_ref().filter(|(_, t)| self.dnd_hover && t.elapsed() >= std::time::Duration::from_millis(MARK_MS)).map(|(p, _)| p.clone())
     }
 
+    /// The items being dragged as they are drawn in the window (icon and name, a little
+    /// translucent), for the picture that follows the mouse; `grab` stays under the mouse.
+    fn drag_image(&self, ui: &mut Ui, items: &[PathBuf], grab: (f32, f32)) -> Option<glove_ui::DragImage> {
+        let spots: Vec<&morph::Spot> = self.spots.iter().filter(|sp| items.contains(&sp.entry.path)).take(24).collect();
+        if spots.is_empty() {
+            return None;
+        }
+        // The box around the icons and the names.
+        let name_w = |sp: &morph::Spot| ui.fonts.measure(&sp.name, sp.px, false);
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for sp in &spots {
+            x0 = x0.min(sp.x).min(sp.lx - 5.0);
+            y0 = y0.min(sp.y);
+            x1 = x1.max(sp.x + sp.s).max(sp.lx + name_w(sp) + 5.0);
+            y1 = y1.max(sp.y + sp.s).max(sp.ly + 5.0);
+        }
+        let pad = 4.0;
+        let (w, h) = ((x1 - x0 + pad * 2.0).min(900.0), (y1 - y0 + pad * 2.0).min(900.0));
+        let k = ui.drag_scale();
+        let mut c = glove_ui::paint::draw::Canvas::new(w, h, k)?;
+        c.dark_remap = ui.c.dark_remap;
+        let accent = ui.theme.accent;
+        for sp in &spots {
+            let (ox, oy) = (sp.x - x0 + pad, sp.y - y0 + pad);
+            sp.entry.draw_icon(&mut c, ui.fonts, ox, oy, sp.s);
+            // The name on the selection pill, as it is in the window.
+            let (lx, ly) = (sp.lx - x0 + pad, sp.ly - y0 + pad);
+            let tw = name_w(sp);
+            c.fill(rrect(lx - 5.0, ly - sp.px, tw + 10.0, sp.px + 4.0, (sp.px + 4.0) / 2.0), &solid(accent));
+            ui.fonts.draw(&mut c, &sp.name, lx, ly, sp.px, false, Color::WHITE);
+        }
+        // A little see-through, as the dragged icons of the Finder.
+        for p in c.pm.data_mut().chunks_exact_mut(4) {
+            for v in p.iter_mut() {
+                *v = (*v as u32 * 190 / 255) as u8;
+            }
+        }
+        Some(glove_ui::DragImage { pixmap: c.pm, scale: k, hot: (grab.0 - x0 + pad, grab.1 - y0 + pad) })
+    }
+
     /// Arrastar: depois de 5 pontos vira um arrastar do sistema (o ícone segue o
     /// mouse e dá para soltar em outra janela do Arquivos, numa pasta desta ou em
     /// outro app). Soltar sem arrastar num dos vários escolhidos o deixa sozinho.
@@ -1024,7 +1102,15 @@ impl Files {
             // Arrastar um dos escolhidos leva todos eles.
             let items = if self.is_chosen(&path) { self.all_selected() } else { vec![path] };
             if !items.iter().any(|p| apps::is_virtual(p)) {
-                ui.start_drag_files(&items);
+                // In the icon view, a drop back in this folder leaves them where they fall.
+                self.drag_origin = self.icon_geom.as_ref().filter(|_| self.view == View::Icons).map(|g| {
+                    let cells = g.cells.iter().filter(|(p, _)| items.contains(p)).filter_map(|(p, c)| Some((p.file_name()?.to_string_lossy().into_owned(), *c))).collect();
+                    (start, cells)
+                });
+                match self.drag_image(ui, &items, start) {
+                    Some(img) => ui.start_drag_files_with(&items, img),
+                    None => ui.start_drag_files(&items),
+                }
             }
             return;
         }
@@ -1044,6 +1130,28 @@ impl Files {
 
     /// Arquivos soltos nesta janela: na pasta sob o mouse ou na pasta à vista.
     /// No mesmo disco movem; de outro disco, copiam (como no Mac).
+    /// Items dragged from this icon view and dropped back in it, on no folder: they stay
+    /// where they fell (the others keep their cells). Returns whether it was such a drop.
+    fn drop_in_place(&mut self, paths: &[PathBuf], at: (f32, f32)) -> bool {
+        let Some((start, moved)) = self.drag_origin.take() else { return false };
+        let cur = self.current();
+        let Some(g) = self.icon_geom.as_ref().filter(|g| g.dir == cur && self.view == View::Icons) else { return false };
+        if self.drop_target.is_some() || paths.is_empty() || !paths.iter().all(|p| p.parent() == Some(cur.as_path())) {
+            return false;
+        }
+        let (dx, dy) = ((at.0 - start.0) / g.cell.0, (at.1 - start.1) / g.cell.1);
+        // Every item keeps the cell it has now (the grid does not shuffle around the moved
+        // ones), and the moved ones go by as much as the mouse went.
+        let mut all: Vec<(String, places::Place)> = g.cells.iter().filter_map(|(p, c)| Some((p.file_name()?.to_string_lossy().into_owned(), *c))).collect();
+        for (name, (x, y)) in &moved {
+            if let Some(slot) = all.iter_mut().find(|(n, _)| n == name) {
+                slot.1 = ((x + dx).max(0.0), (y + dy).max(0.0));
+            }
+        }
+        self.places.set(&cur, all);
+        true
+    }
+
     fn handle_drop(&mut self, paths: Vec<PathBuf>) {
         use std::os::unix::fs::MetadataExt;
         let target = self.drop_target.clone().unwrap_or_else(|| self.current());
@@ -1331,6 +1439,21 @@ impl Files {
     }
 
     /// Guarda as larguras (barra lateral, colunas) no config.toml.
+    /// The items slide from where they are to their new places in the next frame.
+    fn start_morph(&mut self) {
+        self.morph_req = true;
+    }
+
+    /// Saves the icon size of the zoom (once the mouse and the fingers are up).
+    fn save_zoom(&mut self, ui: &Ui) {
+        if self.zoom_unsaved && !ui.mouse_down() {
+            self.zoom_unsaved = false;
+            let mut c = glove_config::Config::load();
+            c.files.icon_size = self.cfg.icon_size;
+            let _ = c.save();
+        }
+    }
+
     fn save_widths(&self) {
         let mut c = glove_config::Config::load();
         c.files.sidebar_width = self.cfg.sidebar_width;
@@ -2005,6 +2128,30 @@ impl Files {
         }
         let tw = ui.text_width(&text, 11.0, false);
         ui.fonts.draw(ui.c, &text, (w - tw) / 2.0, y + 15.0, 11.0, false, rgba(40, 40, 40, 255));
+        // The zoom of the icons, at the right (as in the Finder), with a small and a large
+        // square on its ends.
+        if self.view == View::Icons && w > 360.0 {
+            let (sw, sx) = (96.0, w - 96.0 - 30.0);
+            let ink = ui.c.remap_ink(rgba(90, 90, 96, 255));
+            ui.c.stroke(rrect(sx - 10.0, y + BOTTOM_H / 2.0 - 3.0, 6.0, 6.0, 1.0), &solid(ink), 1.0);
+            ui.c.stroke(rrect(sx + sw + 3.0, y + BOTTOM_H / 2.0 - 5.0, 10.0, 10.0, 1.5), &solid(ink), 1.0);
+            let mut v = self.cfg.icon_size as f32;
+            let mut changed = false;
+            // An id of its own: the items above it change in number with the zoom, and the
+            // slider would lose the drag.
+            ui.push_id("icon-zoom", |ui| {
+                ui.area(Rect::new(sx, y + (BOTTOM_H - 20.0) / 2.0, sw, 20.0), |ui| {
+                    changed = ui.slider(&mut v, ICON_MIN as f32, ICON_MAX as f32, sw);
+                });
+            });
+            if changed {
+                let ns = ((v / 4.0).round() * 4.0).clamp(ICON_MIN as f32, ICON_MAX as f32) as u32;
+                if ns != self.cfg.icon_size {
+                    self.cfg.icon_size = ns;
+                    self.zoom_unsaved = true;
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2606,19 +2753,33 @@ impl Files {
         let cfg = self.cfg.clone();
         let mut entries: Vec<Entry> = (*entries).clone();
         sort_entries(&mut entries, &cfg.arrange);
-        let s = cfg.icon_size.clamp(32, 128) as f32;
+        let s = cfg.icon_size.clamp(ICON_MIN, ICON_MAX) as f32;
         let px = cfg.text_size.clamp(10, 16) as f32;
         let right = cfg.label_right;
         let (cw, ch) = if right { (s + 170.0, s.max(2.0 * px + 8.0) + 10.0) } else { ((s + 54.0).max(96.0), s + px + 28.0) };
         let icon_at = |x: f32, y: f32| if right { (x + 4.0, y + (ch - s) / 2.0) } else { (x + cw / 2.0 - s / 2.0, y + 3.0) };
         let per_row = ((area.w - SCROLLBAR_W - 16.0) / cw).floor().max(1.0) as usize;
-        let rows = entries.len().div_ceil(per_row);
-        let content = rows as f32 * ch + 16.0;
+        // Each item in its cell: where the user left it, or the next free one of the grid.
+        let placed = self.places.of(&dir);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        let cells = places::layout(&names, &placed, per_row);
+        let bottom = cells.iter().map(|c| c.1 + 1.0).fold(0.0f32, f32::max);
+        let content = bottom * ch + 16.0;
+        // A pinch on the touchpad zooms the icons (saved once the fingers leave).
+        let pinch = ui.pinch_in(area);
+        if pinch != 1.0 {
+            let ns = (self.cfg.icon_size as f32 * pinch).round().clamp(ICON_MIN as f32, ICON_MAX as f32) as u32;
+            if ns != self.cfg.icon_size {
+                self.cfg.icon_size = ns;
+                self.zoom_unsaved = true;
+            }
+        }
         let mut off = *self.scroll.get(&dir).unwrap_or(&0.0);
         let area = ui.scroll_area(area, &mut off, content, ROW_H);
         self.scroll.insert(dir.clone(), off);
+        self.icon_geom = Some(IconGeom { dir: dir.clone(), cell: (cw, ch), cells: entries.iter().zip(&cells).map(|(e, c)| (e.path.clone(), *c)).collect() });
         let mut action: Option<(Entry, bool)> = None;
-        let cell = |i: usize| (8.0 + (i % per_row) as f32 * cw, 8.0 + (i / per_row) as f32 * ch - off);
+        let cell = |i: usize| (8.0 + cells[i].0 * cw, 8.0 + cells[i].1 * ch - off);
         for (i, e) in entries.iter().enumerate() {
             let (x, y) = cell(i);
             if y + ch < 0.0 || y > area.h {
@@ -2638,6 +2799,7 @@ impl Files {
                         action = Some((e.clone(), resp.double));
                     }
                     self.drag = Some((e.path.clone(), ui.pointer(), false));
+                    self.drag_origin = None;
                 }
                 if resp.hover && e.kind == Kind::Folder && self.dnd_hover {
                     self.drop_target = Some(e.path.clone());
@@ -2787,6 +2949,8 @@ impl Files {
                 "Ctrl+1" => act.push("view-icons"),
                 "Ctrl+2" => act.push("view-list"),
                 "Ctrl+3" => act.push("view-columns"),
+                "Ctrl+plus" | "Ctrl+equal" | "Ctrl+Shift+plus" | "Ctrl+Shift+equal" | "Ctrl+KP_Add" => act.push("zoom-in"),
+                "Ctrl+minus" | "Ctrl+KP_Subtract" => act.push("zoom-out"),
                 "Ctrl+H" => act.push("hidden"),
                 "Ctrl+J" => act.push("view-options"),
                 "Ctrl+Alt+T" => act.push("toggle-toolbar"),
@@ -2996,6 +3160,21 @@ impl Files {
                 self.cache.clear();
             }
             "view-icons" => self.view = View::Icons,
+            "zoom-in" | "zoom-out" => {
+                let ns = zoom_step(self.cfg.icon_size, if a == "zoom-in" { 1 } else { -1 });
+                if ns != self.cfg.icon_size && self.view == View::Icons {
+                    self.start_morph();
+                    self.cfg.icon_size = ns;
+                    self.zoom_unsaved = true;
+                }
+            }
+            "cleanup" => {
+                let dir = self.current();
+                if self.places.any(&dir) {
+                    self.start_morph();
+                    self.places.clear(&dir);
+                }
+            }
             "view-list" => self.view = View::List,
             "view-columns" => self.view = View::Columns,
             "hidden" => {
@@ -3176,7 +3355,7 @@ impl App for Files {
         }
         // Transições: em outra visão, cada item desliza de onde estava até o lugar novo;
         // em outra pasta, os itens novos crescem até o lugar deles.
-        if self.view != self.last_view {
+        if self.view != self.last_view || std::mem::take(&mut self.morph_req) {
             self.last_view = self.view;
             self.last_base = self.base.clone();
             self.morph_from = self.spots.drain(..).map(|sp| (sp.entry.path.clone(), sp)).collect();
@@ -3233,9 +3412,15 @@ impl App for Files {
         self.goto_sheet(ui);
         self.drag_frame(ui);
         self.spring_folder(ui, dropped.is_some());
-        if let Some((paths, _)) = dropped {
-            self.handle_drop(paths);
+        if let Some((paths, at)) = dropped {
+            if self.drop_in_place(&paths, at) {
+                // Handled after the view was drawn: one more frame shows them in place.
+                ui.redraw = true;
+            } else {
+                self.handle_drop(paths);
+            }
         }
+        self.save_zoom(ui);
         ui.set_enabled(self.ask.is_none() && self.ext_ask.is_none());
         self.ask_sheet(ui);
         self.ext_sheet(ui);
@@ -3310,6 +3495,10 @@ impl App for Files {
                     MenuItem::new("view-icons", tr!("como Ícones"), "Ctrl+1").checked(self.view == View::Icons),
                     MenuItem::new("view-list", tr!("como Lista"), "Ctrl+2").checked(self.view == View::List),
                     MenuItem::new("view-columns", tr!("como Colunas"), "Ctrl+3").checked(self.view == View::Columns),
+                    MenuItem::Separator,
+                    MenuItem::new("cleanup", tr!("Limpar"), "").enabled(self.view == View::Icons),
+                    MenuItem::new("zoom-in", tr!("Aumentar Ícones"), "Ctrl+plus").enabled(self.view == View::Icons && self.cfg.icon_size < ICON_MAX),
+                    MenuItem::new("zoom-out", tr!("Diminuir Ícones"), "Ctrl+minus").enabled(self.view == View::Icons && self.cfg.icon_size > ICON_MIN),
                     MenuItem::Separator,
                     MenuItem::new("hidden", tr!("Mostrar arquivos ocultos"), "Ctrl+H").checked(self.hidden),
                     MenuItem::new("toggle-toolbar", if self.bare { tr!("Mostrar Barra de Ferramentas") } else { tr!("Ocultar Barra de Ferramentas") }, "Ctrl+Alt+T"),

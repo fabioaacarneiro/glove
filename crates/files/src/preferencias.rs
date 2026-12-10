@@ -154,7 +154,7 @@ impl App for ViewOptions {
             ui.space(4.0);
             let mut size = f.icon_size as f32;
             let t = Ticks { count: 7, labels: &[(0.0, tr!("Pequeno")), (1.0, tr!("Grande"))], snap: false };
-            if ui.slider_ticks(&mut size, 32.0, 128.0, 250.0, &t, true) {
+            if ui.slider_ticks(&mut size, 16.0, 256.0, 250.0, &t, true) {
                 f.icon_size = (size / 4.0).round() as u32 * 4;
                 drag = true;
             }

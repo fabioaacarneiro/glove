@@ -102,7 +102,10 @@ impl App for Ajuda {
         let mut y = r.y + 30.0 - self.scroll;
         for (t, px, bold, indent) in lines {
             if y > r.y + 10.0 && y < r.y + r.h {
-                let ink = if bold { rgba(20, 40, 90, 255) } else { rgba(30, 30, 34, 255) };
+                // Headings in navy on the light page; in the dark theme a light blue (the
+                // navy is too saturated for the automatic lightening and stayed dark).
+                let heading = if ui.theme.dark { rgba(128, 178, 255, 255) } else { rgba(20, 40, 90, 255) };
+                let ink = if bold { heading } else { rgba(30, 30, 34, 255) };
                 ui.fonts.draw(ui.c, &t, r.x + 22.0 + indent, y, px, bold, ink);
             }
             y += px * 1.6;
