@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use glove_ui::paint::draw::*;
+use glove_ui::paint::{tiny_skia, Color};
 use glove_ui::{Rect, Ui};
 
 use crate::Entry;
@@ -53,10 +54,64 @@ pub fn staggered(k: f32, i: usize, n: usize) -> f32 {
     ((k - d) / (1.0 - STAGGER)).clamp(0.0, 1.0)
 }
 
+/// A picture of an item made once per transition: the icon (or the name) is drawn a
+/// single time and every frame only moves and scales it. Drawing the icon again at each
+/// in-between size rasterized it anew every frame (and gave the GPU a new picture each
+/// time), and its corner was rounded to the pixel, so it moved in steps.
+pub struct Sprite {
+    pm: tiny_skia::Pixmap,
+    /// The side (icon) or the letter size (name) it was drawn at, in points.
+    size: f32,
+}
+
+/// The pictures of the items in the running transition (by path; the names apart).
+#[derive(Default)]
+pub struct Sprites {
+    icons: HashMap<PathBuf, Sprite>,
+    names: HashMap<PathBuf, Sprite>,
+}
+
+impl Sprites {
+    pub fn clear(&mut self) {
+        self.icons.clear();
+        self.names.clear();
+    }
+}
+
+/// The margin around an icon's picture (shadow, alias badge), as a share of the side.
+const PAD: f32 = 0.08;
+/// The margin around a name's picture, in points.
+const NAME_PAD: f32 = 2.0;
+
+fn icon_sprite(ui: &mut Ui, entry: &Entry, side: f32) -> Option<Sprite> {
+    let pad = (side * PAD).ceil();
+    let mut cv = Canvas::new(side + pad * 2.0, side + pad * 2.0, ui.c.scale)?;
+    entry.draw_icon(&mut cv, ui.fonts, pad, pad, side);
+    Some(Sprite { pm: cv.pm, size: side })
+}
+
+fn name_sprite(ui: &mut Ui, name: &str, px: f32, ink: Color) -> Option<Sprite> {
+    let w = ui.fonts.measure(name, px, false);
+    let h = px * 1.6;
+    let mut cv = Canvas::new(w + NAME_PAD * 2.0, h + NAME_PAD * 2.0, ui.c.scale)?;
+    cv.dark_remap = ui.c.dark_remap;
+    ui.fonts.draw(&mut cv, name, NAME_PAD, NAME_PAD + px * 1.2, px, false, ink);
+    Some(Sprite { pm: cv.pm, size: px })
+}
+
+/// Draws a picture with its top left (of the content, past the margin) at `(x, y)` points,
+/// scaled by `f`, without rounding to the pixel.
+fn blit(ui: &mut Ui, sp: &Sprite, pad: f32, x: f32, y: f32, f: f32) {
+    let k = ui.c.scale;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+    let t = tiny_skia::Transform::from_scale(f, f).post_translate((x - pad * f) * k, (y - pad * f) * k);
+    ui.c.draw_pixmap_t(sp.pm.as_ref(), &paint, t);
+}
+
 /// Desenha cada item no lugar do momento, por cima da visão nova (que, durante o
 /// movimento, é desenhada sem os ícones e os nomes). Sem véu: o resto da visão já está
 /// lá, e os itens chegam para formá-la.
-pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot], k: f32) {
+pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot], k: f32, sprites: &mut Sprites) {
     let t = ease_in_out(k);
     let old_clip = ui.c.clip();
     let sc = ui.c.scale;
@@ -64,8 +119,8 @@ pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot],
     let ink = rgba(20, 20, 20, 255);
     let n = to.len();
     for (i, spot) in to.iter().enumerate() {
-        // O nome na letra final (mudar o tamanho da letra a cada quadro custa e treme).
-        let (x, y, s, lx, ly, name) = match from.get(&spot.entry.path) {
+        let start = from.get(&spot.entry.path);
+        let (x, y, s, lx, ly, name) = match start {
             Some(f) => {
                 let (x, y, s, lx, ly, _) = between(f, spot, t);
                 (x, y, s, lx, ly, true)
@@ -83,9 +138,36 @@ pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot],
                 (cx - s / 2.0, cy - s / 2.0 + drop, s, spot.lx, spot.ly + drop, ti > 0.5)
             }
         };
-        spot.entry.draw_icon(ui.c, ui.fonts, x, y, s);
+        if !(x + s >= area.x - 8.0 && x <= area.x + area.w + 8.0 && y + s >= area.y - 8.0 && y <= area.y + area.h + 8.0) {
+            continue;
+        }
+        // The picture at the largest size of the way (scaling down stays sharp).
+        let side = start.map_or(spot.s, |f| f.s.max(spot.s));
+        if !sprites.icons.contains_key(&spot.entry.path) {
+            // A text page still being made: drawn now, kept only once it is ready.
+            if let Some(sp) = icon_sprite(ui, &spot.entry, side) {
+                if glove_ui::paint::textpage::pending() {
+                    let pad = (side * PAD).ceil();
+                    blit(ui, &sp, pad, x, y, s / side);
+                    ui.wake_after(std::time::Duration::from_millis(16));
+                } else {
+                    sprites.icons.insert(spot.entry.path.clone(), sp);
+                }
+            }
+        }
+        if let Some(sp) = sprites.icons.get(&spot.entry.path) {
+            let pad = (sp.size * PAD).ceil();
+            blit(ui, sp, pad, x, y, s / sp.size);
+        }
         if name {
-            ui.fonts.draw(ui.c, &spot.name, lx, ly, spot.px, false, ink);
+            if !sprites.names.contains_key(&spot.entry.path) {
+                if let Some(sp) = name_sprite(ui, &spot.name, spot.px, ink) {
+                    sprites.names.insert(spot.entry.path.clone(), sp);
+                }
+            }
+            if let Some(sp) = sprites.names.get(&spot.entry.path) {
+                blit(ui, sp, NAME_PAD, lx, ly - spot.px * 1.2, 1.0);
+            }
         }
     }
     ui.c.set_clip(old_clip);

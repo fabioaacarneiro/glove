@@ -711,6 +711,8 @@ struct Files {
     morph: Transition,
     morph_from: HashMap<PathBuf, morph::Spot>,
     spots: Vec<morph::Spot>,
+    /// The pictures of the moving items (made once per transition).
+    sprites: morph::Sprites,
     /// Os itens estão se movendo: as visões não desenham os ícones e os nomes (quem os
     /// desenha é a transição, no lugar do momento).
     morphing: bool,
@@ -777,6 +779,7 @@ impl Files {
             col_scroll: (0.0, 0.0, Transition::default()),
             morph: Transition::default(),
             morph_from: HashMap::new(),
+            sprites: morph::Sprites::default(),
             spots: Vec::new(),
             morphing: false,
             last_view: View::List,
@@ -3177,11 +3180,13 @@ impl App for Files {
             self.last_view = self.view;
             self.last_base = self.base.clone();
             self.morph_from = self.spots.drain(..).map(|sp| (sp.entry.path.clone(), sp)).collect();
+            self.sprites.clear();
             self.morph.begin(std::time::Duration::from_millis(morph::MORPH_MS), 0.0);
         } else if self.base != self.last_base {
             let first = self.last_base.as_os_str().is_empty();
             self.last_base = self.base.clone();
             self.morph_from.clear();
+            self.sprites.clear();
             if !first {
                 self.morph.begin(std::time::Duration::from_millis(morph::ENTER_MS), 0.0);
             }
@@ -3196,10 +3201,11 @@ impl App for Files {
             let k = self.morph.tick(ui);
             // Na Lista, o cabeçalho fica fora do movimento.
             let moving = if self.view == View::List { Rect::new(area.x, area.y + glove_ui::TABLE_HEADER_H, area.w, area.h - glove_ui::TABLE_HEADER_H) } else { area };
-            morph::draw(ui, moving, &self.morph_from, &self.spots, k);
+            morph::draw(ui, moving, &self.morph_from, &self.spots, k, &mut self.sprites);
         } else {
             self.morph.stop();
             self.morph_from.clear();
+            self.sprites.clear();
         }
         // Contorno dos painéis (no Moderno, só a linha entre a lateral e a lista).
         if ui.theme.modern {
