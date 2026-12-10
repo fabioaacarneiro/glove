@@ -5,6 +5,7 @@ mod appimage;
 mod abas;
 mod apps;
 mod info;
+mod morph;
 mod new_folder;
 mod mesa;
 mod ops;
@@ -56,9 +57,6 @@ const COL_MIN: f32 = 140.0;
 const COL_MAX: f32 = 600.0;
 /// Transições (ver `Transition`): trocar de visão, navegar, o triângulo da Lista e a
 /// rolagem da visão em Colunas.
-const FADE_MS: u64 = 180;
-const SLIDE_MS: u64 = 200;
-const SLIDE_PX: f32 = 24.0;
 const CASCADE_MS: u64 = 200;
 const COL_SCROLL_MS: u64 = 220;
 
@@ -708,11 +706,13 @@ struct Files {
     col_drag: Option<(PathBuf, f32, f32)>,
     /// Rolagem mostrada da visão em Colunas: de onde, para onde e o andamento.
     col_scroll: (f32, f32, Transition),
-    /// Transição do conteúdo (troca de visão e navegação; `dir` é o sentido do deslize).
-    trans: Transition,
+    /// Transição do conteúdo: onde cada item estava (`morph_from`), onde está neste
+    /// quadro (`spots`, anotado por cada visão) e o andamento.
+    morph: Transition,
+    morph_from: HashMap<PathBuf, morph::Spot>,
+    spots: Vec<morph::Spot>,
     last_view: View,
     last_base: PathBuf,
-    nav_dir: f32,
     /// O triângulo da Lista: a pasta que abre (true) ou fecha e o andamento.
     cascade: Option<(PathBuf, bool, Transition)>,
     /// Abas guardadas (vazio = uma aba só) e qual está na frente.
@@ -772,10 +772,11 @@ impl Files {
             col_widths: HashMap::new(),
             col_drag: None,
             col_scroll: (0.0, 0.0, Transition::default()),
-            trans: Transition::default(),
+            morph: Transition::default(),
+            morph_from: HashMap::new(),
+            spots: Vec::new(),
             last_view: View::List,
             last_base: PathBuf::new(),
-            nav_dir: 1.0,
             cascade: None,
             abas: Vec::new(),
             aba: 0,
@@ -1238,7 +1239,6 @@ impl Files {
         self.recent.truncate(8);
         self.back.push(self.base.clone());
         self.forward.clear();
-        self.nav_dir = 1.0;
         self.set_base(p);
     }
 
@@ -1251,7 +1251,6 @@ impl Files {
 
     fn go_back(&mut self) {
         if let Some(p) = self.back.pop() {
-            self.nav_dir = -1.0;
             self.forward.push(self.base.clone());
             self.set_base(p);
         }
@@ -1259,7 +1258,6 @@ impl Files {
 
     fn go_forward(&mut self) {
         if let Some(p) = self.forward.pop() {
-            self.nav_dir = 1.0;
             self.back.push(self.base.clone());
             self.set_base(p);
         }
@@ -2013,6 +2011,7 @@ impl Files {
         let sel = self.selected_entry();
         let preview = sel.as_ref().is_some_and(|e| e.kind != Kind::Folder);
         let cols = self.columns.clone();
+        self.spots.clear();
         let widths: Vec<f32> = cols.iter().map(|d| self.col_w(d)).collect();
         let total: f32 = widths.iter().sum::<f32>() + if preview { COL_MIN.max(self.cfg.column_width) } else { 0.0 };
         let target = (total - area.w).max(0.0);
@@ -2095,6 +2094,8 @@ impl Files {
         let first = (off / ROW_H).floor() as usize;
         let count = (r.h / ROW_H).ceil() as usize + 1;
         let mut action: Option<(Entry, bool)> = None;
+        // A coluna da pasta à vista anota onde desenhou cada item (transição entre visões).
+        let record = *dir == self.current();
         for (i, e) in entries.iter().enumerate().skip(first).take(count) {
             let y = r.y + i as f32 * ROW_H - off;
             let top = y.max(r.y);
@@ -2103,6 +2104,11 @@ impl Files {
                 continue;
             }
             let resp = ui.hit(Rect::new(r.x, top, r.w - 1.0, bot - top));
+            if record {
+                let shown = glove_config::arquivos::shown_name(&e.name, e.kind == Kind::Folder, self.cfg.show_extensions);
+                let name = ui.fonts.ellipsize(&shown, 12.0, false, r.w - 44.0);
+                self.spots.push(morph::Spot { entry: e.clone(), x: r.x + 6.0, y: y + 1.5, s: 16.0, lx: r.x + 26.0, ly: y + 14.0, px: 12.0, name });
+            }
             // O nome inteiro, quando não coube na coluna.
             let shown = glove_config::arquivos::shown_name(&e.name, e.kind == Kind::Folder, self.cfg.show_extensions);
             ui.tooltip_if_cut(Rect::new(r.x, top, r.w - 1.0, bot - top), &shown, 12.0, false, r.w - 44.0);
@@ -2440,6 +2446,18 @@ impl Files {
         // As outras escolhidas (Ctrl/Shift + clique) também ficam destacadas.
         let also: Vec<usize> = self.extra.iter().filter_map(|p| entries.iter().position(|e| &e.path == p)).collect();
         let r = ui.table(area, &cols, rows, sel, &mut state, &TableStyle { row_h: ROW_H, px: 12.0, zebra: false, also });
+        // Onde cada linha à vista desenhou o ícone e o nome (para a transição entre visões).
+        let tree = rows.iter().any(|r| r.children.is_some() || r.depth > 0);
+        self.spots.clear();
+        let body_y = area.y + glove_ui::TABLE_HEADER_H;
+        let first = (state.scroll / ROW_H).floor().max(0.0) as usize;
+        let count = ((area.h - glove_ui::TABLE_HEADER_H) / ROW_H).ceil() as usize + 1;
+        for (i, (e, row)) in entries.iter().zip(rows.iter()).enumerate().skip(first).take(count) {
+            let y = body_y + i as f32 * ROW_H - state.scroll;
+            let x0 = area.x + 6.0 + if tree { row.depth as f32 * glove_ui::ui::TABLE_INDENT + glove_ui::ui::TABLE_INDENT } else { 0.0 };
+            let name = row.cells.first().cloned().unwrap_or_default();
+            self.spots.push(morph::Spot { entry: e.clone(), x: x0, y: y + 1.0, s: 16.0, lx: x0 + 20.0, ly: y + 13.5, px: 12.0, name });
+        }
         if let (Some(i), true) = (sel, std::mem::take(&mut self.reveal)) {
             state.reveal(i);
             ui.redraw = true;
@@ -2647,6 +2665,7 @@ impl Files {
         let bg = cfg.background_rgb().map(|(r, g, b)| rgba(r, g, b, 255)).unwrap_or(Color::WHITE);
         // Nome claro sobre fundo escuro.
         let dark_bg = cfg.background_rgb().is_some_and(|(r, g, b)| (r as u32 * 3 + g as u32 * 6 + b as u32) / 10 < 110);
+        let mut spots = Vec::new();
         ui.clipped(92, area, |c, fonts| {
             c.clear(bg);
             for (i, e) in entries.iter().enumerate() {
@@ -2681,8 +2700,13 @@ impl Files {
                     rgba(20, 20, 20, 255)
                 };
                 fonts.draw(c, &name, lx, ly, px, false, ink);
+                spots.push(morph::Spot { entry: e.clone(), x: area.x + ix, y: area.y + iy, s, lx: area.x + lx, ly: area.y + ly, px, name });
             }
         });
+        // Redesenho parcial fora da área: os itens não foram desenhados; ficam os lugares de antes.
+        if !spots.is_empty() || entries.is_empty() {
+            self.spots = spots;
+        }
         if let Some(i) = self.rename.as_ref().and_then(|(p, _, _)| entries.iter().position(|e| &e.path == p)) {
             let (x, y) = cell(i);
             let (ix, iy) = icon_at(x, y);
@@ -3120,43 +3144,35 @@ impl App for Files {
         if !self.bare {
             self.sidebar_divider(ui, Rect::new(sw - PANE_GAP / 2.0 - 2.0, top, PANE_GAP + 4.0, body_h));
         }
-        // Transições: outra visão esmaece; outra pasta esmaece deslizando (da direita ao
-        // avançar, da esquerda ao voltar).
+        // Transições: em outra visão, cada item desliza de onde estava até o lugar novo;
+        // em outra pasta, os itens novos crescem até o lugar deles.
         if self.view != self.last_view {
             self.last_view = self.view;
-            self.trans.begin(std::time::Duration::from_millis(FADE_MS), 0.0);
             self.last_base = self.base.clone();
+            self.morph_from = self.spots.drain(..).map(|sp| (sp.entry.path.clone(), sp)).collect();
+            self.morph.begin(std::time::Duration::from_millis(morph::MORPH_MS), 0.0);
         } else if self.base != self.last_base {
             let first = self.last_base.as_os_str().is_empty();
             self.last_base = self.base.clone();
+            self.morph_from.clear();
             if !first {
-                self.trans.begin(std::time::Duration::from_millis(SLIDE_MS), self.nav_dir);
+                self.morph.begin(std::time::Duration::from_millis(morph::ENTER_MS), 0.0);
             }
         }
-        let k = self.trans.tick(ui);
-        let shift = (1.0 - k) * SLIDE_PX * self.trans.dir;
-        let old_clip = ui.c.clip();
-        if shift.abs() > 0.01 {
-            let sc = ui.c.scale;
-            ui.c.set_clip(Some([(area.x * sc).floor() as i32, (area.y * sc).floor() as i32, ((area.x + area.w) * sc).ceil() as i32, ((area.y + area.h) * sc).ceil() as i32]));
-        }
-        let view_area = Rect::new(area.x + shift, area.y, area.w, area.h);
         match self.view {
-            View::Columns => self.columns_view(ui, view_area),
-            View::List => self.list_view(ui, view_area),
-            View::Icons => self.icons_view(ui, view_area),
+            View::Columns => self.columns_view(ui, area),
+            View::List => self.list_view(ui, area),
+            View::Icons => self.icons_view(ui, area),
         }
-        if shift.abs() > 0.01 {
-            ui.c.set_clip(old_clip);
-            // A faixa que o deslize descobriu.
-            let (gx, gw) = if shift > 0.0 { (area.x, shift) } else { (area.x + area.w + shift, -shift) };
+        if self.morph.running() {
+            let k = self.morph.tick(ui);
             let bg = if self.view == View::Icons { self.cfg.background_rgb() } else { None }.unwrap_or((255, 255, 255));
-            ui.c.fill_rect(gx, area.y, gw, area.h, &solid(rgba(bg.0, bg.1, bg.2, 255)));
-        }
-        if k < 1.0 {
-            let bg = if self.view == View::Icons { self.cfg.background_rgb() } else { None }.unwrap_or((255, 255, 255));
-            let a = ((1.0 - k) * 255.0).round() as u8;
-            ui.c.fill_rect(area.x, area.y, area.w, area.h, &solid(rgba(bg.0, bg.1, bg.2, a)));
+            // Na Lista, o cabeçalho fica fora do movimento.
+            let moving = if self.view == View::List { Rect::new(area.x, area.y + glove_ui::TABLE_HEADER_H, area.w, area.h - glove_ui::TABLE_HEADER_H) } else { area };
+            morph::draw(ui, moving, &self.morph_from, &self.spots, k, rgba(bg.0, bg.1, bg.2, 255));
+        } else {
+            self.morph.stop();
+            self.morph_from.clear();
         }
         // Contorno dos painéis (no Moderno, só a linha entre a lateral e a lista).
         if ui.theme.modern {

@@ -57,20 +57,26 @@ já exista MUST NOT criar nada e SHALL mostrar o motivo na janela.
 - **THEN** nada é criado e a janela diz que o nome já está em uso
 
 ### Requirement: Transições animadas
-Com as animações ligadas, o Arquivos SHALL animar: a troca de visão (Ícones, Lista, Colunas) e
-a navegação (abrir uma pasta, Voltar, Avançar, um item da barra lateral) com um esmaecimento do
-conteúdo antigo para o novo; abrir ou fechar o triângulo de uma pasta na Lista com as linhas de
-baixo deslizando; e a visão em Colunas rolando suave até a coluna nova. Cada transição MUST
-durar no máximo 250 ms e MUST NOT bloquear cliques nem teclas. Com as animações desligadas,
-tudo SHALL mudar de uma vez.
+Com as animações ligadas, o Arquivos SHALL animar: a troca de visão (Ícones, Lista, Colunas),
+com cada item deslizando do lugar e do tamanho que tinha na visão antiga até o lugar e o
+tamanho na nova (o resto da visão nova aparece no fim do movimento); a navegação (abrir uma
+pasta, Voltar, Avançar, um item da barra lateral), com os itens da pasta nova crescendo até o
+lugar deles, um depois do outro; abrir ou fechar o triângulo de uma pasta na Lista, com os itens
+entrando ou saindo em cascata; e a visão em Colunas rolando suave até a coluna nova. Cada
+transição MUST durar no máximo 350 ms e MUST NOT bloquear cliques nem teclas. Com as animações
+desligadas, tudo SHALL mudar de uma vez.
 
 #### Scenario: Trocar de visão
 - **WHEN** o usuário troca de Ícones para Lista com as animações ligadas
-- **THEN** por até 250 ms o conteúdo antigo esmaece sobre o novo, e depois só o novo aparece
+- **THEN** cada ícone encolhe e desliza até a linha dele na Lista, e no fim aparecem as outras colunas
+
+#### Scenario: Abrir uma pasta
+- **WHEN** o usuário abre uma pasta com as animações ligadas
+- **THEN** os itens da pasta crescem até o lugar deles, os primeiros antes dos últimos
 
 #### Scenario: Abrir um triângulo
 - **WHEN** o usuário abre o triângulo de uma pasta na Lista
-- **THEN** as linhas de baixo deslizam para baixo até abrir o espaço dos itens da pasta
+- **THEN** os itens da pasta entram em cascata, de cima para baixo
 
 #### Scenario: Animações desligadas
 - **WHEN** as animações estão desligadas nas Preferências e o usuário abre uma pasta
