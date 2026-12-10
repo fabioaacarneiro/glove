@@ -711,6 +711,9 @@ struct Files {
     morph: Transition,
     morph_from: HashMap<PathBuf, morph::Spot>,
     spots: Vec<morph::Spot>,
+    /// Os itens estão se movendo: as visões não desenham os ícones e os nomes (quem os
+    /// desenha é a transição, no lugar do momento).
+    morphing: bool,
     last_view: View,
     last_base: PathBuf,
     /// O triângulo da Lista: a pasta que abre (true) ou fecha e o andamento.
@@ -775,6 +778,7 @@ impl Files {
             morph: Transition::default(),
             morph_from: HashMap::new(),
             spots: Vec::new(),
+            morphing: false,
             last_view: View::List,
             last_base: PathBuf::new(),
             cascade: None,
@@ -2138,6 +2142,7 @@ impl Files {
         let extra = self.extra.clone();
         let target = self.drop_mark();
         let show_ext = self.cfg.show_extensions;
+        let hide = record && self.morphing;
         ui.clipped(ci as u64 * 7919 + 1, Rect::new(r.x, r.y, r.w - 1.0, r.h), |c, fonts| {
             c.clear(Color::WHITE);
             for (i, e) in entries.iter().enumerate().skip(first).take(count) {
@@ -2155,10 +2160,12 @@ impl Files {
                 if target.as_ref() == Some(&e.path) {
                     c.stroke(rrect(1.5, y + 0.5, r.w - 4.0, ROW_H - 1.0, 4.0), &solid(accent), 2.0);
                 }
-                e.draw_icon(c, fonts, 6.0, y + 1.5, 16.0);
-                let ink = if on && last { Color::WHITE } else { rgba(20, 20, 20, 255) };
-                let name = fonts.ellipsize(&glove_config::arquivos::shown_name(&e.name, e.kind == Kind::Folder, show_ext), 12.0, false, r.w - 44.0);
-                fonts.draw(c, &name, 26.0, y + 14.0, 12.0, false, ink);
+                if !hide {
+                    e.draw_icon(c, fonts, 6.0, y + 1.5, 16.0);
+                    let ink = if on && last { Color::WHITE } else { rgba(20, 20, 20, 255) };
+                    let name = fonts.ellipsize(&glove_config::arquivos::shown_name(&e.name, e.kind == Kind::Folder, show_ext), 12.0, false, r.w - 44.0);
+                    fonts.draw(c, &name, 26.0, y + 14.0, 12.0, false, ink);
+                }
                 if e.kind == Kind::Folder {
                     let mut pb = glove_ui::paint::tiny_skia::PathBuilder::new();
                     let (ax, ay) = (r.w - 14.0, y + ROW_H / 2.0);
@@ -2445,7 +2452,22 @@ impl Files {
         // O Arquivos não usa linhas alternadas (como o Finder).
         // As outras escolhidas (Ctrl/Shift + clique) também ficam destacadas.
         let also: Vec<usize> = self.extra.iter().filter_map(|p| entries.iter().position(|e| &e.path == p)).collect();
-        let r = ui.table(area, &cols, rows, sel, &mut state, &TableStyle { row_h: ROW_H, px: 12.0, zebra: false, also });
+        // Durante a transição, as linhas sem o ícone e o nome (eles chegam se movendo).
+        let bare_rows: Vec<TableRow>;
+        let table_rows = if self.morphing {
+            bare_rows = rows.iter().map(|r| {
+                let mut r = r.clone();
+                if let Some(c) = r.cells.first_mut() {
+                    c.clear();
+                }
+                r.icon = None;
+                r
+            }).collect();
+            &bare_rows
+        } else {
+            rows
+        };
+        let r = ui.table(area, &cols, table_rows, sel, &mut state, &TableStyle { row_h: ROW_H, px: 12.0, zebra: false, also });
         // Onde cada linha à vista desenhou o ícone e o nome (para a transição entre visões).
         let tree = rows.iter().any(|r| r.children.is_some() || r.depth > 0);
         self.spots.clear();
@@ -2666,6 +2688,7 @@ impl Files {
         // Nome claro sobre fundo escuro.
         let dark_bg = cfg.background_rgb().is_some_and(|(r, g, b)| (r as u32 * 3 + g as u32 * 6 + b as u32) / 10 < 110);
         let mut spots = Vec::new();
+        let morphing = self.morphing;
         ui.clipped(92, area, |c, fonts| {
             c.clear(bg);
             for (i, e) in entries.iter().enumerate() {
@@ -2678,15 +2701,19 @@ impl Files {
                     c.stroke(rrect(ix - 5.0, iy - 4.0, s + 10.0, s + 8.0, 7.0), &solid(accent), 2.0);
                 }
                 let on = sel.as_ref() == Some(&e.path) || extra.contains(&e.path);
-                if on {
-                    c.fill(rrect(ix - 4.0, iy - 3.0, s + 8.0, s + 6.0, 6.0), &solid(rgba(0, 0, 0, 40)));
-                }
-                e.draw_icon(c, fonts, ix, iy, s);
                 let shown = glove_config::arquivos::shown_name(&e.name, e.kind == Kind::Folder, cfg.show_extensions);
                 let maxw = if right { cw - s - 18.0 } else { cw - 8.0 };
                 let name = fonts.ellipsize(&shown, px, false, maxw);
                 let tw = fonts.measure(&name, px, false);
                 let (lx, ly) = if right { (ix + s + 8.0, y + ch / 2.0 + px / 2.0 - 1.0) } else { (x + (cw - tw) / 2.0, iy + s + 9.0 + px) };
+                if morphing {
+                    spots.push(morph::Spot { entry: e.clone(), x: area.x + ix, y: area.y + iy, s, lx: area.x + lx, ly: area.y + ly, px, name });
+                    continue;
+                }
+                if on {
+                    c.fill(rrect(ix - 4.0, iy - 3.0, s + 8.0, s + 6.0, 6.0), &solid(rgba(0, 0, 0, 40)));
+                }
+                e.draw_icon(c, fonts, ix, iy, s);
                 let pill = rrect(lx - 5.0, ly - px, tw + 10.0, px + 4.0, (px + 4.0) / 2.0);
                 let ink = if on {
                     c.fill(pill, &solid(accent));
@@ -3159,6 +3186,7 @@ impl App for Files {
                 self.morph.begin(std::time::Duration::from_millis(morph::ENTER_MS), 0.0);
             }
         }
+        self.morphing = self.morph.running();
         match self.view {
             View::Columns => self.columns_view(ui, area),
             View::List => self.list_view(ui, area),
@@ -3166,10 +3194,9 @@ impl App for Files {
         }
         if self.morph.running() {
             let k = self.morph.tick(ui);
-            let bg = if self.view == View::Icons { self.cfg.background_rgb() } else { None }.unwrap_or((255, 255, 255));
             // Na Lista, o cabeçalho fica fora do movimento.
             let moving = if self.view == View::List { Rect::new(area.x, area.y + glove_ui::TABLE_HEADER_H, area.w, area.h - glove_ui::TABLE_HEADER_H) } else { area };
-            morph::draw(ui, moving, &self.morph_from, &self.spots, k, rgba(bg.0, bg.1, bg.2, 255));
+            morph::draw(ui, moving, &self.morph_from, &self.spots, k);
         } else {
             self.morph.stop();
             self.morph_from.clear();

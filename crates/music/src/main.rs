@@ -648,7 +648,8 @@ impl Musica {
         ui.c.fill(circle(cx, cy + 1.0, r), &solid(rgba(0, 0, 0, 50)));
         gel_circle(ui.c, cx, cy, r, base);
         ui.c.stroke(circle(cx, cy, r), &solid(rgba(110, 110, 118, 255)), 1.0);
-        draw(ui.c, cx, cy, rgba(40, 40, 46, 255));
+        let ink = ui.c.remap_ink(rgba(40, 40, 46, 255));
+        draw(ui.c, cx, cy, ink);
         hit.clicked
     }
 
@@ -659,7 +660,7 @@ impl Musica {
         let (top, bot) = if hit.down { (rgba(190, 190, 196, 255), rgba(214, 214, 218, 255)) } else { (rgba(250, 250, 252, 255), rgba(214, 214, 220, 255)) };
         ui.c.fill(rrect(r.x, r.y, r.w, r.h, 4.0), &vgrad(r.y, r.y + r.h, &[(0.0, top), (1.0, bot)]));
         ui.c.stroke(rrect(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 4.0), &solid(rgba(120, 120, 128, 255)), 1.0);
-        let ink = if on { rgba(40, 110, 220, 255) } else { rgba(80, 80, 88, 255) };
+        let ink = if on { rgba(40, 110, 220, 255) } else { ui.c.remap_ink(rgba(80, 80, 88, 255)) };
         draw(ui.c, r.x + r.w / 2.0, r.y + r.h / 2.0, ink);
         hit.clicked
     }
@@ -733,9 +734,12 @@ impl Musica {
             if sel {
                 ui.c.fill_rect(row.x, row.y, row.w, row.h, &vgrad(row.y, row.y + row.h, &[(0.0, rgba(120, 160, 225, 255)), (1.0, rgba(70, 120, 205, 255))]));
             }
-            let ink = if sel { rgba(255, 255, 255, 255) } else { rgba(30, 32, 40, 255) };
+            let ink = if sel { rgba(255, 255, 255, 255) } else { ui.c.remap_ink(rgba(30, 32, 40, 255)) };
             // Ícone: nota (biblioteca), relógio (recentes) ou lista.
             let (ix, iy) = (row.x + 14.0, row.y + 10.0);
+            // A tinta já vem ajustada ao tema: desenhado sem o ajuste do escuro (que
+            // escurecia o contorno fino do relógio na linha escolhida).
+            let remap = std::mem::replace(&mut ui.c.dark_remap, false);
             match src {
                 Source::Library => {
                     ui.c.fill(oval(ix - 5.0, iy + 1.0, 6.0, 5.0), &solid(ink));
@@ -753,6 +757,7 @@ impl Musica {
                     }
                 }
             }
+            ui.c.dark_remap = remap;
             if let (Source::List(i), Some((ri, text))) = (src, &mut self.renaming) {
                 if *i == *ri {
                     let mut t = std::mem::take(text);

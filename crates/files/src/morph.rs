@@ -7,8 +7,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use glove_ui::paint::{draw::*, Color};
-use glove_ui::transition::smooth;
+use glove_ui::paint::draw::*;
 use glove_ui::{Rect, Ui};
 
 use crate::Entry;
@@ -28,10 +27,16 @@ pub struct Spot {
 }
 
 /// Quanto dura a troca de visão e a entrada dos itens de outra pasta.
-pub const MORPH_MS: u64 = 340;
+pub const MORPH_MS: u64 = 380;
 pub const ENTER_MS: u64 = 300;
 /// O atraso máximo entre o primeiro e o último item que entra.
 const STAGGER: f32 = 0.35;
+
+/// Acelera e freia suave (cúbica), como os movimentos do Mac.
+pub fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -48,41 +53,39 @@ pub fn staggered(k: f32, i: usize, n: usize) -> f32 {
     ((k - d) / (1.0 - STAGGER)).clamp(0.0, 1.0)
 }
 
-/// Desenha o movimento por cima da visão nova (já desenhada em `area`): um véu da cor
-/// do fundo (que some no fim) e cada item no lugar do momento.
-pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot], k: f32, bg: Color) {
-    let t = smooth(k);
-    // O véu cobre a visão nova e se abre nos últimos 20% do movimento (os itens já
-    // quase no lugar).
-    let veil = 1.0 - ((k - 0.8) / 0.2).clamp(0.0, 1.0);
+/// Desenha cada item no lugar do momento, por cima da visão nova (que, durante o
+/// movimento, é desenhada sem os ícones e os nomes). Sem véu: o resto da visão já está
+/// lá, e os itens chegam para formá-la.
+pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot], k: f32) {
+    let t = ease_in_out(k);
     let old_clip = ui.c.clip();
     let sc = ui.c.scale;
     ui.c.set_clip(Some([(area.x * sc).floor() as i32, (area.y * sc).floor() as i32, ((area.x + area.w) * sc).ceil() as i32, ((area.y + area.h) * sc).ceil() as i32]));
-    if veil > 0.0 {
-        let bc = bg.to_color_u8();
-        ui.c.fill_rect(area.x, area.y, area.w, area.h, &solid(rgba(bc.red(), bc.green(), bc.blue(), (veil * 255.0).round() as u8)));
-    }
     let ink = rgba(20, 20, 20, 255);
     let n = to.len();
     for (i, spot) in to.iter().enumerate() {
-        let (x, y, s, lx, ly, px) = match from.get(&spot.entry.path) {
-            Some(f) => between(f, spot, t),
+        // O nome na letra final (mudar o tamanho da letra a cada quadro custa e treme).
+        let (x, y, s, lx, ly, name) = match from.get(&spot.entry.path) {
+            Some(f) => {
+                let (x, y, s, lx, ly, _) = between(f, spot, t);
+                (x, y, s, lx, ly, true)
+            }
             None => {
                 // Entra crescendo a partir do meio do ícone.
-                let ti = smooth(staggered(k, i, n));
+                let ti = ease_in_out(staggered(k, i, n));
                 if ti <= 0.0 {
                     continue;
                 }
-                let g = 0.55 + 0.45 * ti;
+                let g = 0.6 + 0.4 * ti;
                 let (cx, cy) = (spot.x + spot.s / 2.0, spot.y + spot.s / 2.0);
                 let s = spot.s * g;
-                let drop = (1.0 - ti) * 10.0;
-                (cx - s / 2.0, cy - s / 2.0 + drop, s, lerp(cx, spot.lx, g), spot.ly + drop, spot.px * g)
+                let drop = (1.0 - ti) * 8.0;
+                (cx - s / 2.0, cy - s / 2.0 + drop, s, spot.lx, spot.ly + drop, ti > 0.5)
             }
         };
         spot.entry.draw_icon(ui.c, ui.fonts, x, y, s);
-        if px >= 4.0 {
-            ui.fonts.draw(ui.c, &spot.name, lx, ly, px, false, ink);
+        if name {
+            ui.fonts.draw(ui.c, &spot.name, lx, ly, spot.px, false, ink);
         }
     }
     ui.c.set_clip(old_clip);
@@ -91,6 +94,14 @@ pub fn draw(ui: &mut Ui, area: Rect, from: &HashMap<PathBuf, Spot>, to: &[Spot],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ease_is_symmetric() {
+        assert_eq!(ease_in_out(0.0), 0.0);
+        assert_eq!(ease_in_out(1.0), 1.0);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
+        assert!(ease_in_out(0.25) < 0.25 && ease_in_out(0.75) > 0.75);
+    }
 
     #[test]
     fn stagger_spreads_the_start() {

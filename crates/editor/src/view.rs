@@ -1798,7 +1798,9 @@ impl DocView {
             });
         if !stretched {
             ui.scroll_layer(me.layer, inner, scroll, me.content_h().max(inner.h), 128, content_key, |c: &mut Canvas, _: &glove_ui::paint::Fonts, top: f32, h: f32| {
-                me.draw(c, docr, fb, (hscroll, top), inner.w, h, active, false);
+                // A folha é branca e o texto tem as cores do documento em qualquer tema; só a
+                // mesa em volta acompanha o escuro (ela tem a cor própria em `draw`).
+                glove_ui::paint::draw::true_colors(c, |c| me.draw(c, docr, fb, (hscroll, top), inner.w, h, active, false));
             });
         }
         let painted = (!stretched).then_some((z, scroll, hscroll, me.col_x));

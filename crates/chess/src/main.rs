@@ -170,6 +170,16 @@ impl Chess {
     }
 
     fn draw_board(&self, ui: &mut Ui) {
+        // O tabuleiro tem as cores dele em qualquer tema: no escuro, o kit clarearia a
+        // tinta das peças pretas (e elas ficavam todas brancas).
+        let remap = std::mem::replace(&mut ui.c.dark_remap, false);
+        let grad = glove_ui::paint::draw::set_grad_remap((false, false));
+        self.draw_board_colors(ui);
+        glove_ui::paint::draw::set_grad_remap(grad);
+        ui.c.dark_remap = remap;
+    }
+
+    fn draw_board_colors(&self, ui: &mut Ui) {
         let c = &mut ui.c;
         let size = SQ * 8.0;
         // Moldura de madeira escura
