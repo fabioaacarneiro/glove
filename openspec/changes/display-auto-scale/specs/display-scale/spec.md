@@ -1,0 +1,36 @@
+## ADDED Requirements
+
+### Requirement: Escala automática por resolução e tamanho
+Sem escala escolhida pelo usuário, cada monitor SHALL usar a escala da tabela, conforme o lado menor da resolução nativa e a diagonal física:
+
+| Lado menor da resolução nativa | Diagonal < 16" | Diagonal ≥ 16" |
+|---|---|---|
+| até 1049 px | 1 | 1 |
+| 1050–1300 px (1080p) | 1,25 | 1 |
+| 1301–1800 px (2K) | 1,5 | 1,25 |
+| 1801–3000 px (4K) | 1,75 | 1,5 |
+| acima de 3000 px (8K) | 2 | 1,75 |
+
+Sem tamanho físico confiável (menos de 50 mm, ou só a proporção, como 160 × 90 mm), o monitor SHALL contar como tela de 16" ou mais.
+
+#### Scenario: Notebook Full HD de 15,6"
+- **WHEN** a tela embutida é 1920 × 1080 com 344 × 194 mm
+- **THEN** a escala é 1,25
+
+#### Scenario: Monitor 4K de 27"
+- **WHEN** o monitor é 3840 × 2160 com 597 × 336 mm
+- **THEN** a escala é 1,5
+
+### Requirement: Resolução nativa
+Sem resolução escolhida pelo usuário, cada monitor SHALL ligar na resolução marcada como preferida pelo monitor (a nativa).
+
+#### Scenario: Monitor com várias resoluções
+- **WHEN** o monitor oferece 1920 × 1080 (preferida) e 1280 × 720
+- **THEN** ele liga em 1920 × 1080
+
+### Requirement: Conferência ao começar a desenhar
+Depois que a GPU começa a desenhar (na tela de entrada e na sessão), o compositor SHALL reler os monitores e reaplicar resolução e escala. Na sessão, o painel "Iniciando sessão" SHALL continuar na tela até essa conferência terminar.
+
+#### Scenario: Tamanho lido tarde
+- **WHEN** no primeiro instante o EDID não informa o tamanho, e 400 ms depois informa 15,6"
+- **THEN** a escala passa a 1,25 antes de o painel de início sumir

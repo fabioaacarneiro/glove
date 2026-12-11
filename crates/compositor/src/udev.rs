@@ -663,6 +663,14 @@ pub fn init(event_loop: &mut EventLoop<CalloopData>, state: &mut Glove, dh: &Dis
     if backend.heads.is_empty() {
         return Err("nenhum monitor pôde ser ligado".into());
     }
+    // Once the GPU is drawing, every monitor is checked again: the size of the screen
+    // (EDID) may come late at boot, and the resolution and the automatic scale depend on
+    // it. The opening panel of the session waits for this check.
+    state.display_checked = false;
+    let _ = state.loop_handle.insert_source(Timer::from_duration(DISPLAY_CHECK), |_, _, data| {
+        display_check(data);
+        TimeoutAction::Drop
+    });
 
     // O ponteiro começa no meio da tela.
     let (w, h) = state.output_size();
@@ -801,6 +809,27 @@ pub fn init(event_loop: &mut EventLoop<CalloopData>, state: &mut Glove, dh: &Dis
 /// Tampa fechada, tela ainda acesa e nenhum monitor externo no cabo.
 fn lid_alone<'a>(lid_closed: bool, screen_off: bool, mut connected: impl Iterator<Item = &'a str>) -> bool {
     lid_closed && !screen_off && !connected.any(|n| !is_internal(n))
+}
+
+/// How long after the first frame the monitors are checked again.
+const DISPLAY_CHECK: Duration = Duration::from_millis(400);
+
+/// The check of the monitors after the GPU starts drawing: each in its native resolution
+/// (unless the user chose another) with the automatic scale (unless the user chose one).
+fn display_check(data: &mut CalloopData) {
+    let dh = data.display_handle.clone();
+    if let Backend::Drm(drm) = &mut data.backend {
+        let before: Vec<(String, (u16, u16), f64)> = drm.heads.iter().map(|h| (h.name.clone(), h.mode.size(), h.output.current_scale().fractional_scale())).collect();
+        drm.configure(&mut data.state, &dh);
+        let after: Vec<(String, (u16, u16), f64)> = drm.heads.iter().map(|h| (h.name.clone(), h.mode.size(), h.output.current_scale().fractional_scale())).collect();
+        if before != after {
+            tracing::info!("monitores conferidos e ajustados: {before:?} -> {after:?}");
+        } else {
+            tracing::info!("monitores conferidos: {after:?}");
+        }
+    }
+    data.state.display_checked = true;
+    data.state.dirty = true;
 }
 
 /// As Preferências mudaram: monitor, mouse e touchpad.

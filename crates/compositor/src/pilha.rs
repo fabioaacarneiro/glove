@@ -193,6 +193,8 @@ impl Glove {
     pub fn toggle_pilha(&mut self, i: usize) {
         if self.pilha.take().is_some() {
             self.dirty = true;
+            let p = self.pointer_pos;
+            self.update_hover(p);
             return;
         }
         self.close_menu();
@@ -342,6 +344,9 @@ impl Glove {
     pub fn close_pilha(&mut self) {
         if self.pilha.take().is_some() {
             self.dirty = true;
+            // The Dock stayed up for the stack: now it may hide again.
+            let p = self.pointer_pos;
+            self.update_hover(p);
         }
     }
 

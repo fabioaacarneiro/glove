@@ -981,7 +981,7 @@ impl Glove {
         }
     }
 
-    fn update_hover(&mut self, pos: Point<f64, Logical>) {
+    pub(crate) fn update_hover(&mut self, pos: Point<f64, Logical>) {
         if self.shot_thumb.is_some() {
             self.shot_thumb_motion(pos);
         }
@@ -1156,7 +1156,8 @@ impl Glove {
                 self.chrome.dock_hide = 1.0;
                 self.chrome.dock_hide_anim = None;
             }
-            let pointer_keep = edge_ok || matches!(hit, Hit::Dock(_)) || self.dock_menu_open() || self.chrome.dock_pressed.is_some();
+            // The Downloads stack open from the Dock keeps it in view until it closes.
+            let pointer_keep = edge_ok || matches!(hit, Hit::Dock(_)) || self.dock_menu_open() || self.pilha.is_some() || self.chrome.dock_pressed.is_some();
             self.chrome.dock_keep_pointer = pointer_keep;
             // Intellihide: with no window in its place, it stays in view.
             let keep = pointer_keep || (self.config.dock.smart_hide && !self.dock_blocked());

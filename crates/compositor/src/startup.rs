@@ -81,6 +81,11 @@ impl Glove {
     fn startup_tick(&mut self) -> bool {
         let Some(s) = &mut self.startup else { return false };
         self.dirty = true;
+        // The monitors are still being checked: the bar waits just before the end.
+        let hold = DONE - 0.05;
+        if !self.display_checked && s.t() > hold {
+            s.since = Some(Instant::now() - Duration::from_secs_f32(hold));
+        }
         let t = s.t();
         if !s.launched && t >= STEPS[3].0 {
             s.launched = true;
