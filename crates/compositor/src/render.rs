@@ -740,14 +740,26 @@ impl Glove {
             if let Some((_, t)) = &g.dots_tex {
                 out.extend(mem_alpha(renderer, self.grade_dots_pos(), t, sc, a));
             }
+            if let (Some((_, t)), Some(p)) = (&g.fdots_tex, self.grade_fdots_pos()) {
+                out.extend(mem_alpha(renderer, p, t, sc, a));
+            }
             let pos = self.grade_grid_pos();
-            let (dx_new, dx_old) = self.grade_slide_offsets().unwrap_or((0, 0));
             if let Some(fg) = g.fold_gpu.as_ref().filter(|_| g.fold_gpu_on) {
-                // Pasta abrindo ou fechando: as camadas prontas, movidas e recortadas.
+                // A folder open (or opening): the apps of its page as tiles of their own (cut
+                // to the band), the highlight, then the ready layers, moved and cut.
+                for (t, at, crop, size, alpha) in self.grade_band_parts(false) {
+                    out.extend(mem_part(renderer, at, t, sc, alpha * g.alpha, crop, size));
+                }
+                if let Some((t, at)) = self.grade_highlight() {
+                    out.extend(mem_part(renderer, at, t, sc, g.alpha, None, (t.size.w as f32, t.size.h as f32)));
+                }
                 use crate::grade::FoldPart;
                 for (part, at, crop, size, alpha) in self.fold_gpu_parts() {
                     let t = match part {
-                        FoldPart::Rest => &fg.rest,
+                        FoldPart::Rest => match &fg.rest {
+                            Some(t) => t,
+                            None => continue,
+                        },
                         FoldPart::Tile => match &fg.tile {
                             Some((t, _)) => t,
                             None => continue,
@@ -758,13 +770,14 @@ impl Glove {
                     };
                     out.extend(mem_part(renderer, at, t, sc, alpha * g.alpha, crop, size));
                 }
+                // Behind the band: the page's tiles, moved and dimmed.
+                for (t, at, crop, size, alpha) in self.grade_band_parts(true) {
+                    out.extend(mem_part(renderer, at, t, sc, alpha * g.alpha, crop, size));
+                }
             } else if g.jiggle_on {
                 self.jiggle_elements(renderer, sc, g.alpha, &mut out);
             } else if let Some((_, t)) = &g.grid_tex {
-                out.extend(mem_alpha(renderer, pos + Point::from((dx_new, 0)), t, sc, a));
-            }
-            if let Some((t, _, _)) = g.slide.as_ref().filter(|_| dx_old != 0 || dx_new != 0) {
-                out.extend(mem_alpha(renderer, pos + Point::from((dx_old, 0)), t, sc, a));
+                out.extend(mem_alpha(renderer, pos, t, sc, a));
             }
             if let Some((_, t)) = &g.bg {
                 out.extend(mem_alpha(renderer, (0, 0).into(), t, sc, a));
@@ -1306,7 +1319,8 @@ impl Glove {
         out.push(GloveElement::Shader(TextureShaderElement::new(el, program, uniforms)));
     }
 
-    /// All Apps in edit mode: each tile turned by the GPU (see `grade_build_jiggle`).
+    /// All Apps on the GPU: each tile moved (and turned in the edit mode) by the GPU (see
+    /// `grade_build_tiles`), with the highlight under the item of the mouse.
     /// The Downloads stack on a screen that starts at `origin` (logical): the grid's
     /// picture, or the fan's pieces, each turned on the GPU (only the small pictures of the
     /// labels and icons go to the GPU, once; each frame only moves and turns them). `area`
@@ -1412,7 +1426,10 @@ impl Glove {
             let loc = Point::<f64, Logical>::from((at.0 as f64, at.1 as f64)).to_physical(sc);
             let src = Rectangle::from_size((tex.px.0 as f64, tex.px.1 as f64).into());
             let el = TextureRenderElement::from_texture_buffer((loc.x.round(), loc.y.round()), &buf, Some(a * alpha), Some(src), Some(tex.size), Kind::Unspecified);
-            match &program {
+            // Still (not turned nor grown): a plain texture, the same element each frame, so
+            // only what moved is drawn again (the shader makes a new element each frame).
+            let still = angle == 0.0 && zoom == 1.0;
+            match program.as_ref().filter(|_| !still) {
                 Some(p) => {
                     let uniforms = vec![
                         Uniform::new("size", [tex.px.0 as f32, tex.px.1 as f32]),
@@ -1422,11 +1439,14 @@ impl Glove {
                     ];
                     out.push(GloveElement::Shader(TextureShaderElement::new(el, p.clone(), uniforms)));
                 }
-                // Without the program: the tiles still, in their places.
+                // Still, or without the program: the tile in its place.
                 None => out.push(GloveElement::Texture(el)),
             }
         }
         if let Some((t, at)) = merge {
+            out.extend(mem_part(renderer, at, t, sc, alpha, None, (t.size.w as f32, t.size.h as f32)));
+        }
+        if let Some((t, at)) = self.grade_highlight() {
             out.extend(mem_part(renderer, at, t, sc, alpha, None, (t.size.w as f32, t.size.h as f32)));
         }
     }

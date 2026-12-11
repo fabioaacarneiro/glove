@@ -8,4 +8,4 @@
 
 ## 3. Verificação e publicação
 - [x] 3.1 Testes do glove-config e do compositor passando; sessão oculta sem regressão (winit não muda)
-- [ ] 3.2 Publicar e arquivar
+- [x] 3.2 Publicar e arquivar

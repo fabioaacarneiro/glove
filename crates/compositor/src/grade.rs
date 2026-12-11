@@ -46,6 +46,28 @@ fn slide() -> f32 {
 const FIELD_W: f32 = 240.0;
 const FIELD_H: f32 = 26.0;
 const DOTS_H: f32 = 34.0;
+/// The grid of a page: at most 7 columns by 5 rows (as the Launchpad); more items make
+/// another page.
+pub const COLS: usize = 7;
+pub const ROWS: usize = 5;
+/// An open folder shows at most 3 rows of 7 per page; more apps make pages of the folder.
+pub const FOLDER_ROWS: usize = 3;
+pub const FOLDER_PER: usize = COLS * FOLDER_ROWS;
+/// The row of dots of a folder with pages, at the bottom of its band.
+const FOLDER_DOTS_H: f32 = 22.0;
+/// Dragging the page: past this share of the width (or this speed, points per ms), the
+/// grid goes to the next page when let go.
+const SWIPE_SHARE: f32 = 0.15;
+const SWIPE_SPEED: f32 = 0.6;
+/// Dragging past the first or the last page, the page gives only this much.
+const SWIPE_EDGE: f32 = 0.3;
+/// Time (ms) for drawing tiles: per frame while the grid is open, and per step (every
+/// `PREWARM_EVERY`) while it is closed and gets them ready after login.
+const OPEN_BUDGET_MS: f32 = 6.0;
+/// Time a frame gives to readying the textures of the pages beside the one shown.
+const EXTRA_BUDGET_MS: f32 = 1.0;
+const PREWARM_BUDGET_MS: f32 = 4.0;
+const PREWARM_EVERY: Duration = Duration::from_millis(8);
 /// Quantos ícones pequenos aparecem no quadro de uma pasta.
 const FOLDER_PEEK: usize = 9;
 /// Closed, the grid keeps its pictures (the tiles, the blurred background) this long:
@@ -136,6 +158,17 @@ enum Hit {
     Title,
     /// A faixa, fora dos ícones.
     BandEmpty,
+    /// The background (no item): let go without moving, it closes; dragged, the page moves.
+    Empty,
+}
+
+/// The page dragged by the mouse: where the button went down, the last place and time,
+/// the speed (points per ms) and whether it is the open folder's pages.
+struct Swipe {
+    x0: f32,
+    last: (f32, Instant),
+    speed: f32,
+    folder: bool,
 }
 
 struct Press {
@@ -226,8 +259,29 @@ pub struct Grade {
     pub grid_tex: Option<(u64, Tex)>,
     /// Bolinhas das páginas (paradas enquanto as páginas deslizam).
     pub dots_tex: Option<(u64, Tex)>,
-    /// Página saindo: a imagem dela, o lado (1 = foi para a próxima) e o início.
-    pub slide: Option<(Tex, f32, Instant)>,
+    /// The dots of the pages of the open folder, at the bottom of its band.
+    pub fdots_tex: Option<(u64, Tex)>,
+    /// Where the page is (points; positive = moved to the right): it follows the mouse
+    /// while the page is dragged, and goes back to 0 after a change of page (`view_anim`:
+    /// from where, since when). The page beside shows at ± the width.
+    view: f32,
+    view_anim: Option<(f32, Instant)>,
+    /// The page of the open folder and where it is (the same, inside the band).
+    pub fpage: usize,
+    fview: f32,
+    fview_anim: Option<(f32, Instant)>,
+    /// The page being dragged by the mouse.
+    swipe: Option<Swipe>,
+    /// Getting the tiles ready while closed (after login): the timer is running.
+    prewarming: bool,
+    /// The selection highlight (a rounded light square), and where it goes this frame.
+    highlight_tex: Option<(u64, Tex)>,
+    highlight_at: Option<(f32, f32)>,
+    /// The apps of the open folder's page, on the GPU: the tile, its texture's corner, the
+    /// part of its height shown (start, height; None = whole) and the opacity.
+    band_parts: Vec<(Item, (f32, f32), Option<(f32, f32)>, f32)>,
+    /// The tiles of the page under the band (dimmed, moved up and down), drawn behind it.
+    back_parts: Vec<(Item, (f32, f32), Option<(f32, f32)>, f32)>,
     /// Pasta abrindo ou fechando: as camadas prontas, que a GPU só move, recorta e
     /// esmaece a cada quadro (sem redesenhar a grade inteira).
     pub fold_gpu: Option<FoldGpu>,
@@ -257,8 +311,9 @@ fn tile_margin(l: &Layout) -> f32 {
 /// As camadas da animação da pasta (posições na tela, em pontos lógicos).
 pub struct FoldGpu {
     key: u64,
-    /// A página sem a pasta aberta, no lugar de sempre (cobre `Layout::tex`).
-    pub rest: Tex,
+    /// A página sem a pasta aberta, no lugar de sempre (cobre `Layout::tex`). None: the
+    /// page's tiles go as tiles of their own (see `grade_build_band_parts`).
+    pub rest: Option<Tex>,
     /// A pasta aberta (fica acesa) e onde ela está, antes de subir.
     pub tile: Option<(Tex, (f32, f32))>,
     /// A faixa aberta de todo: o tecido com o bico (11 pontos acima do topo), o nome e os
@@ -302,15 +357,16 @@ pub struct Layout {
 impl Layout {
     pub fn new(area: Rectangle<i32, Logical>) -> Self {
         let (ax, ay, aw, ah) = (area.loc.x as f32, area.loc.y as f32, area.size.w as f32, area.size.h as f32);
-        let icon = if ah >= 860.0 { 72.0 } else { 60.0 };
-        let tile_w = icon + 64.0;
-        let tile_h = icon + 46.0;
         let field_y = ay + 22.0;
         let tex_y = (field_y + FIELD_H + 8.0).round();
         let top = field_y + FIELD_H + 34.0;
         let bottom = ay + ah;
-        let cols = (((aw - 120.0) / tile_w) as usize).clamp(3, 8);
-        let rows = (((bottom - top - DOTS_H - 20.0) / tile_h) as usize).clamp(2, 6);
+        // Always 7 by 5: the tiles share the free space, and the icons grow with them.
+        let (cols, rows) = (COLS, ROWS);
+        let margin = (aw * 0.06).max(40.0);
+        let tile_w = ((aw - 2.0 * margin) / cols as f32).floor().max(80.0);
+        let tile_h = ((bottom - top - DOTS_H - 20.0) / rows as f32).floor().max(94.0);
+        let icon = ((tile_w * 0.62).min(tile_h - 46.0).clamp(48.0, 128.0) / 2.0).floor() * 2.0;
         let x = (ax + (aw - cols as f32 * tile_w) / 2.0).round();
         // A grade fica no meio do espaço que sobra embaixo do campo.
         let free = bottom - top - DOTS_H - 10.0 - rows as f32 * tile_h;
@@ -366,6 +422,9 @@ struct Band {
     /// Onde a grade se abre (antes de subir).
     split: f32,
     notch_x: f32,
+    /// Rows of apps shown (at most `FOLDER_ROWS`) and pages of the folder.
+    rows: usize,
+    pages: usize,
 }
 
 impl Band {
@@ -383,6 +442,11 @@ struct Slots {
 
 fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Fast at first, braking at the end (the pages, as on the Launchpad).
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
 fn in_tile(l: &Layout, x: f32, y: f32, tx: f32, ty: f32) -> bool {
@@ -588,6 +652,12 @@ impl Glove {
         g.drag = None;
         g.rename = None;
         g.pos.clear();
+        g.view = 0.0;
+        g.view_anim = None;
+        g.fpage = 0;
+        g.fview = 0.0;
+        g.fview_anim = None;
+        g.swipe = None;
         // The tiles kept from the last time go with the apps they were drawn for (a tile is
         // known by the app's place in the list): another list, drawn again.
         if apps != g.apps {
@@ -655,6 +725,81 @@ impl Glove {
             self.dirty = true;
         }
         self.grade.apps_ready = Some(apps);
+        if !self.grade.open {
+            self.grade_start_prewarm();
+        }
+    }
+
+    /// What the tiles depend on besides their content: the theme, the scale, the icon size.
+    fn grade_tiles_base(&self, l: &Layout, sc: f32) -> u64 {
+        self.theme_gen ^ (sc.to_bits() as u64) ^ ((l.icon as u64) << 40)
+    }
+
+    /// With the apps read (after login, or after a change), the grid's tiles get ready while
+    /// it is closed: a little at a time (`PREWARM_BUDGET_MS` every `PREWARM_EVERY`), page 1
+    /// first, then the apps in folders, so the opening finds them drawn.
+    fn grade_start_prewarm(&mut self) {
+        if self.greeter || self.grade.prewarming {
+            return;
+        }
+        let Some(apps) = self.grade.apps_ready.clone() else { return };
+        if apps != self.grade.apps || self.grade.top.is_empty() {
+            let saved = load_saved(&glove_config::dir());
+            let g = &mut self.grade;
+            if apps != g.apps {
+                g.tiles.clear();
+                g.tile_gpu.clear();
+            }
+            g.apps = apps;
+            g.top = arrange(&g.apps, saved.as_ref(), &mut g.next_id);
+            g.ver += 1;
+        }
+        self.grade.prewarming = true;
+        let _ = self.loop_handle.insert_source(Timer::from_duration(PREWARM_EVERY), |_, _, data| {
+            if data.state.grade_prewarm_step() {
+                TimeoutAction::ToDuration(PREWARM_EVERY)
+            } else {
+                data.state.grade.prewarming = false;
+                TimeoutAction::Drop
+            }
+        });
+    }
+
+    /// One step of getting the tiles ready: true while some are left.
+    fn grade_prewarm_step(&mut self) -> bool {
+        // Open, the grid draws what it needs itself.
+        if self.grade.open {
+            return false;
+        }
+        let l = self.grade_layout();
+        let sc = self.scale() as f32;
+        let base = self.grade_tiles_base(&l, sc);
+        if self.grade.tiles_base != base {
+            self.grade.tiles.clear();
+            self.grade.tile_gpu.clear();
+            self.grade.tiles_base = base;
+        }
+        let mut order: Vec<Item> = self.grade.top.iter().map(Entry::item).collect();
+        for e in &self.grade.top {
+            if let Entry::Folder(f) = e {
+                order.extend(f.apps.iter().map(|a| Item::App(*a)));
+            }
+        }
+        let t0 = Instant::now();
+        for it in order {
+            if t0.elapsed().as_secs_f32() * 1000.0 >= PREWARM_BUDGET_MS {
+                return true;
+            }
+            self.grade_ensure_tile(it, &l, sc, true);
+        }
+        // Last, the blurred background (it reads the wallpaper: the slowest part of an
+        // opening), in a step of its own.
+        let (sw, sh) = self.output_size();
+        let bg_key = (sw, sh, self.theme_gen);
+        if self.grade.bg.as_ref().map(|b| b.0) != Some(bg_key) {
+            self.grade.bg = blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh).map(|t| (bg_key, t));
+        }
+        false
     }
 
     pub fn close_grade(&mut self) {
@@ -665,6 +810,7 @@ impl Glove {
         self.grade_commit_rename();
         self.grade.edit = false;
         self.grade.press = None;
+        self.grade.swipe = None;
         self.grade.open = false;
         self.grade.anim = Some((self.grade.alpha, 0.0, Instant::now()));
         self.dirty = true;
@@ -736,18 +882,83 @@ impl Glove {
             if self.grade.folder.is_some() {
                 self.grade_close_folder_now();
             }
-            // A página que sai desliza para um lado e a nova entra pelo outro
-            // (só as imagens prontas andam; nada é redesenhado).
-            if self.grade.open && self.grade.drag.is_none() {
-                if let Some((_, old)) = self.grade.grid_tex.take() {
-                    let dir = if page > self.grade.page { 1.0 } else { -1.0 };
-                    self.grade.slide = Some((old, dir, Instant::now()));
-                }
-            }
+            // The page that leaves slides to one side and the new one comes in from the
+            // other: the new page starts a width away (from where the page is now) and goes
+            // to its place; the old one, beside it, goes along.
+            let dir = if page > self.grade.page { 1.0 } else { -1.0 };
+            let from = self.grade_view_now() + dir * self.grade_page_w();
             self.grade.page = page;
+            self.grade_slide_from(from);
             self.grade.selected = None;
             self.grade.pos.clear();
             self.dirty = true;
+        }
+    }
+
+    /// The width a page moves (the width of the free area).
+    fn grade_page_w(&self) -> f32 {
+        self.grade_layout().tex.2
+    }
+
+    /// Where the page is now (mid-slide or under the mouse).
+    fn grade_view_now(&self) -> f32 {
+        let g = &self.grade;
+        match g.view_anim {
+            Some((from, start)) => from * (1.0 - ease_out(start.elapsed().as_secs_f32() / slide())),
+            None => g.view,
+        }
+    }
+
+    /// The page goes from `from` (points) to its place.
+    fn grade_slide_from(&mut self, from: f32) {
+        self.grade.view = from;
+        self.grade.view_anim = (from.abs() > 0.5).then(Instant::now).map(|t| (from, t));
+        self.dirty = true;
+    }
+
+    /// The same for the open folder's pages.
+    fn grade_fview_now(&self) -> f32 {
+        let g = &self.grade;
+        match g.fview_anim {
+            Some((from, start)) => from * (1.0 - ease_out(start.elapsed().as_secs_f32() / slide())),
+            None => g.fview,
+        }
+    }
+
+    fn grade_fslide_from(&mut self, from: f32) {
+        self.grade.fview = from;
+        self.grade.fview_anim = (from.abs() > 0.5).then(Instant::now).map(|t| (from, t));
+        self.dirty = true;
+    }
+
+    /// Apps in the open folder (with the place of one being dragged in it).
+    fn folder_len(&self) -> usize {
+        let dragging_in = usize::from(self.grade.drag.as_ref().is_some_and(|d| d.in_folder));
+        self.folder_ref().map_or(0, |f| f.apps.len()) + dragging_in
+    }
+
+    fn folder_pages(&self) -> usize {
+        self.folder_len().max(1).div_ceil(FOLDER_PER)
+    }
+
+    /// The apps of page `p` of the open folder (None = the place of the one dragged).
+    fn folder_page_apps(&self, p: usize) -> Vec<Option<usize>> {
+        let mut apps: Vec<Option<usize>> = self.folder_ref().map(|f| f.apps.iter().map(|a| Some(*a)).collect()).unwrap_or_default();
+        if let Some(d) = self.grade.drag.as_ref().filter(|d| d.in_folder) {
+            apps.insert(d.gap.min(apps.len()), None);
+        }
+        apps.into_iter().skip(p * FOLDER_PER).take(FOLDER_PER).collect()
+    }
+
+    /// The open folder goes to page `p`, sliding.
+    fn grade_set_fpage(&mut self, p: usize) {
+        let p = p.min(self.folder_pages() - 1);
+        if p != self.grade.fpage {
+            let dir = if p > self.grade.fpage { 1.0 } else { -1.0 };
+            let from = self.grade_fview_now() + dir * self.grade_page_w();
+            self.grade.fpage = p;
+            self.grade_fslide_from(from);
+            self.grade.selected = None;
         }
     }
 
@@ -773,7 +984,7 @@ impl Glove {
         let _ = self.loop_handle.insert_source(Timer::from_duration(TICK), |_, _, data| {
             let st = &mut data.state;
             let g = &st.grade;
-            if g.alpha <= 0.0 || !(g.edit || g.drag.is_some() || g.fold_anim.is_some() || g.easing) {
+            if g.alpha <= 0.0 || !(g.edit || g.drag.is_some() || g.fold_anim.is_some() || g.easing || g.view_anim.is_some() || g.fview_anim.is_some()) {
                 st.grade.ticking = false;
                 return TimeoutAction::Drop;
             }
@@ -802,6 +1013,11 @@ impl Glove {
 
     fn grade_open_folder(&mut self, id: u64) {
         self.grade_commit_rename();
+        if self.grade.folder != Some(id) {
+            self.grade.fpage = 0;
+            self.grade.fview = 0.0;
+            self.grade.fview_anim = None;
+        }
         self.grade.folder = Some(id);
         self.grade.closing = false;
         self.grade.fold_anim = Some((self.grade.fold, 1.0, Instant::now()));
@@ -824,6 +1040,9 @@ impl Glove {
     fn grade_close_folder_now(&mut self) {
         self.grade_commit_rename();
         self.grade.folder = None;
+        self.grade.fpage = 0;
+        self.grade.fview = 0.0;
+        self.grade.fview_anim = None;
         self.grade.closing = false;
         self.grade.fold = 0.0;
         self.grade.fold_anim = None;
@@ -957,16 +1176,24 @@ impl Glove {
             }
             GradeKey::Move(dx, dy) if n > 0 && !self.grade.edit => {
                 let cur = self.grade.selected.map(|s| s as i32).unwrap_or(-1);
-                let first = if in_folder { 0 } else { (self.grade.page * per) as i32 };
+                let first = if in_folder { (self.grade.fpage * FOLDER_PER) as i32 } else { (self.grade.page * per) as i32 };
                 let next = if cur < 0 { first } else { cur + dx + dy * cols };
                 if (0..n as i32).contains(&next) {
-                    self.grade.selected = Some(next as usize);
-                    if !in_folder {
-                        self.grade.page = next as usize / per;
+                    let next = next as usize;
+                    // Another page: it slides in (the selection goes with it).
+                    if in_folder {
+                        self.grade_set_fpage(next / FOLDER_PER);
+                    } else {
+                        self.grade_set_page(next / per);
                     }
+                    self.grade.selected = Some(next);
                 }
             }
-            GradeKey::Page(d) if !in_folder => {
+            GradeKey::Page(d) if in_folder => {
+                let p = (self.grade.fpage as i32 + d).max(0) as usize;
+                self.grade_set_fpage(p);
+            }
+            GradeKey::Page(d) => {
                 let p = (self.grade.page as i32 + d).max(0) as usize;
                 self.grade_set_page(p);
             }
@@ -977,7 +1204,9 @@ impl Glove {
 
     /// Roda do mouse (ou dois dedos no touchpad): uma página por "clique".
     pub fn grade_scroll(&mut self, v: f64) {
-        if self.folder_open() {
+        // With a folder open, the wheel turns the folder's pages (when it has more than one).
+        let in_folder = self.folder_open();
+        if in_folder && self.folder_pages() < 2 {
             return;
         }
         // Soma os movimentos (o touchpad manda muitos pequenos) e vira uma página
@@ -994,7 +1223,12 @@ impl Glove {
             let d = if g.scroll.0 > 0.0 { 1 } else { -1 };
             g.scroll.0 = 0.0;
             g.flipped = Some(now);
-            self.grade_key(GradeKey::Page(d));
+            if in_folder {
+                let p = (self.grade.fpage as i32 + d).max(0) as usize;
+                self.grade_set_fpage(p);
+            } else {
+                self.grade_key(GradeKey::Page(d));
+            }
         }
     }
 
@@ -1022,13 +1256,15 @@ impl Glove {
         }
         let (sx, sy) = l.slot_pos(k % per);
         let split = sy + l.tile_h;
-        let dragging_in = usize::from(self.grade.drag.as_ref().is_some_and(|d| d.in_folder));
-        let n = self.folder_ref().map_or(0, |f| f.apps.len()) + dragging_in;
-        let rows = n.max(1).div_ceil(l.cols);
-        let full_h = BAND_TITLE + rows as f32 * l.tile_h + BAND_PAD;
+        let n = self.folder_len();
+        // At most 3 rows of 7; more apps, more pages (the band keeps its height on each).
+        let rows = n.max(1).div_ceil(l.cols).min(FOLDER_ROWS);
+        let pages = n.max(1).div_ceil(FOLDER_PER);
+        let dots = if pages > 1 { FOLDER_DOTS_H } else { 0.0 };
+        let full_h = BAND_TITLE + rows as f32 * l.tile_h + BAND_PAD + dots;
         let limit = l.tex.1 + l.tex.3 - 6.0;
         let up = (split + full_h - limit).max(0.0).min((split - l.tex.1).max(0.0));
-        Some(Band { top: split - up * t, h: full_h * t, full_h, up: up * t, split, notch_x: sx + l.tile_w / 2.0 })
+        Some(Band { top: split - up * t, h: full_h * t, full_h, up: up * t, split, notch_x: sx + l.tile_w / 2.0, rows, pages })
     }
 
     fn grade_slots(&self, l: &Layout) -> Slots {
@@ -1051,11 +1287,8 @@ impl Glove {
             .collect();
         let mut out = Slots { main, band: Vec::new(), band_geo: band };
         if let Some(b) = band {
-            let mut apps: Vec<Option<usize>> = self.folder_ref().map(|f| f.apps.iter().map(|a| Some(*a)).collect()).unwrap_or_default();
-            if let Some(d) = g.drag.as_ref().filter(|d| d.in_folder) {
-                apps.insert(d.gap.min(apps.len()), None);
-            }
-            out.band = apps.into_iter().enumerate().map(|(j, a)| (a, l.x + (j % l.cols) as f32 * l.tile_w, b.top + BAND_TITLE + (j / l.cols) as f32 * l.tile_h)).collect();
+            // Only the folder's page in view (the indexes of clicks stay those of the folder).
+            out.band = self.folder_page_apps(g.fpage).into_iter().enumerate().map(|(k, a)| (a, l.x + (k % l.cols) as f32 * l.tile_w, b.top + BAND_TITLE + (k / l.cols) as f32 * l.tile_h)).collect();
         }
         out
     }
@@ -1082,7 +1315,8 @@ impl Glove {
             if x >= tx && x < tx + tw && y >= ty && y < ty + th {
                 return Some(Hit::Title);
             }
-            return Some(s.band.iter().position(|(a, sx, sy)| a.is_some() && in_tile(l, x, y, *sx, *sy)).map_or(Hit::BandEmpty, Hit::Band));
+            let first = self.grade.fpage * FOLDER_PER;
+            return Some(s.band.iter().position(|(a, sx, sy)| a.is_some() && in_tile(l, x, y, *sx, *sy)).map_or(Hit::BandEmpty, |k| Hit::Band(first + k)));
         }
         let per = l.per_page();
         s.main.iter().position(|(it, sx, sy)| it.is_some() && in_tile(l, x, y, *sx, *sy)).map(|k| Hit::Main(self.grade.page * per + k))
@@ -1125,19 +1359,27 @@ impl Glove {
                     self.grade.rename = Some((label, true));
                 }
             }
-            Some(Hit::BandEmpty) => {}
+            Some(Hit::BandEmpty) => {
+                // On the band: a drag turns the folder's pages; a dot goes to its page.
+                if let Some(p) = self.grade_fdot_at(&l, x, y) {
+                    self.grade_set_fpage(p);
+                } else {
+                    self.grade.press_gen += 1;
+                    self.grade.press = Some(Press { at: (x, y), hit: Hit::BandEmpty, serial: self.grade.press_gen, moved: false, held: false });
+                }
+            }
+            Some(Hit::Empty) => {}
             None => {
                 let field = Rectangle::<f32, Logical>::new((l.field_x, l.field_y).into(), (FIELD_W, FIELD_H).into());
                 if let Some(p) = l.dot_at(x, y, self.grade_pages()).filter(|_| self.grade.folder.is_none()) {
                     self.grade_set_page(p);
                 } else if field.contains((x, y)) {
                     // O campo de busca não fecha.
-                } else if self.grade.folder.is_some() && !self.grade.closing {
-                    self.grade_close_folder();
-                } else if self.grade.edit {
-                    self.grade_exit_edit();
                 } else {
-                    self.close_grade();
+                    // The background: let go without moving, it closes (the folder, the edit
+                    // mode or the grid); dragged, the page moves with the mouse.
+                    self.grade.press_gen += 1;
+                    self.grade.press = Some(Press { at: (x, y), hit: Hit::Empty, serial: self.grade.press_gen, moved: false, held: false });
                 }
             }
         }
@@ -1149,6 +1391,11 @@ impl Glove {
             self.grade_drop();
             return;
         }
+        if let Some(sw) = self.grade.swipe.take() {
+            self.grade.press = None;
+            self.grade_swipe_end(sw);
+            return;
+        }
         let Some(p) = self.grade.press.take() else { return };
         if p.moved || p.held {
             return;
@@ -1156,9 +1403,92 @@ impl Glove {
         match p.hit {
             Hit::Main(i) => self.grade_open_main(i),
             Hit::Band(j) => self.grade_open_band(j),
+            Hit::Empty => {
+                if self.grade.folder.is_some() && !self.grade.closing {
+                    self.grade_close_folder();
+                } else if self.grade.edit {
+                    self.grade_exit_edit();
+                } else {
+                    self.close_grade();
+                }
+            }
             _ => {}
         }
         self.dirty = true;
+    }
+
+    /// The page dragged by the mouse follows it (giving only a little past the first and
+    /// the last page).
+    fn grade_swipe_to(&mut self, x: f32) {
+        let now = Instant::now();
+        let pages = if self.grade.swipe.as_ref().is_some_and(|s| s.folder) { self.folder_pages() } else { self.grade_pages() };
+        let Some(sw) = self.grade.swipe.as_mut() else { return };
+        let dt = now.duration_since(sw.last.1).as_secs_f32() * 1000.0;
+        if dt > 0.5 {
+            let v = (x - sw.last.0) / dt;
+            sw.speed = sw.speed * 0.4 + v * 0.6;
+            sw.last = (x, now);
+        }
+        let folder = sw.folder;
+        let mut dx = x - sw.x0;
+        let page = if folder { self.grade.fpage } else { self.grade.page };
+        if (page == 0 && dx > 0.0) || (page + 1 >= pages && dx < 0.0) {
+            dx *= SWIPE_EDGE;
+        }
+        if folder {
+            self.grade.fview = dx;
+            self.grade.fview_anim = None;
+        } else {
+            self.grade.view = dx;
+            self.grade.view_anim = None;
+        }
+        self.dirty = true;
+    }
+
+    /// The page let go: to the next (or the one before) when dragged far or fast enough,
+    /// else back; it goes on from where it is, without a jump.
+    fn grade_swipe_end(&mut self, sw: Swipe) {
+        let w = self.grade_page_w();
+        let (page, pages, at) = if sw.folder { (self.grade.fpage, self.folder_pages(), self.grade.fview) } else { (self.grade.page, self.grade_pages(), self.grade.view) };
+        let next = (at < -w * SWIPE_SHARE || sw.speed < -SWIPE_SPEED) && page + 1 < pages && at < 0.0;
+        let prev = (at > w * SWIPE_SHARE || sw.speed > SWIPE_SPEED) && page > 0 && at > 0.0;
+        let (p, from) = if next {
+            (page + 1, at + w)
+        } else if prev {
+            (page - 1, at - w)
+        } else {
+            (page, at)
+        };
+        if sw.folder {
+            self.grade.fpage = p;
+            self.grade_fslide_from(from);
+        } else {
+            if p != page {
+                self.grade.pos.clear();
+            }
+            self.grade.page = p;
+            self.grade_slide_from(from);
+        }
+        self.grade.selected = None;
+    }
+
+    /// The dot of the open folder's pages under the point.
+    fn grade_fdot_at(&self, l: &Layout, x: f32, y: f32) -> Option<usize> {
+        let b = self.grade_band(l)?;
+        if b.pages < 2 {
+            return None;
+        }
+        let (x0, cy) = self.grade_fdots_center(l, &b);
+        if (y - cy).abs() > 9.0 {
+            return None;
+        }
+        (0..b.pages).find(|&i| (x - (x0 + i as f32 * 18.0)).abs() <= 8.0)
+    }
+
+    /// The first dot of the folder's pages (center) and the line they are on.
+    fn grade_fdots_center(&self, l: &Layout, b: &Band) -> (f32, f32) {
+        let x0 = l.x + l.cols as f32 * l.tile_w / 2.0 - (b.pages as f32 - 1.0) * 9.0;
+        (x0, b.top + BAND_TITLE + b.rows as f32 * l.tile_h + FOLDER_DOTS_H / 2.0)
     }
 
     pub fn grade_motion(&mut self, pos: Point<f64, Logical>) {
@@ -1167,11 +1497,29 @@ impl Glove {
             self.grade_drag_to(x, y);
             return;
         }
+        if self.grade.swipe.is_some() {
+            self.grade_swipe_to(x);
+            return;
+        }
         if let Some(p) = &mut self.grade.press {
             if !p.moved && (x - p.at.0).hypot(y - p.at.1) > DRAG_START {
                 p.moved = true;
                 let (hit, at) = (p.hit, p.at);
-                if !self.searching() {
+                let sideways = (x - at.0).abs() >= (y - at.1).abs();
+                let in_folder = matches!(hit, Hit::Band(_) | Hit::BandEmpty);
+                // Sideways outside the edit mode (or on the background): the page follows the
+                // mouse. Else an icon is dragged (into the edit mode).
+                let swipe = match hit {
+                    Hit::Empty => self.grade.folder.is_none(),
+                    Hit::BandEmpty => self.folder_pages() > 1,
+                    Hit::Main(_) | Hit::Band(_) => sideways && !self.grade.edit && (!in_folder || self.folder_pages() > 1),
+                    _ => false,
+                };
+                if swipe {
+                    let base = if in_folder { self.grade_fview_now() } else { self.grade_view_now() };
+                    self.grade.swipe = Some(Swipe { x0: at.0 - base, last: (x, Instant::now()), speed: 0.0, folder: in_folder });
+                    self.grade_swipe_to(x);
+                } else if !self.searching() && matches!(hit, Hit::Main(_) | Hit::Band(_)) {
                     self.grade_start_drag(hit, at, (x, y));
                 }
             }
@@ -1201,7 +1549,7 @@ impl Glove {
                 (self.grade.top.remove(i), Origin::Main(i), false, (sx, sy))
             }
             Hit::Band(j) => {
-                let Some(&(_, sx, sy)) = s.band.get(j) else { return };
+                let Some(&(_, sx, sy)) = s.band.get(j.wrapping_sub(self.grade.fpage * FOLDER_PER)) else { return };
                 let Some(f) = self.folder_mut() else { return };
                 if j >= f.apps.len() {
                     return;
@@ -1254,10 +1602,33 @@ impl Glove {
                 return;
             };
             let n = self.folder_ref().map_or(0, |f| f.apps.len());
-            let col = ((x - l.x) / l.tile_w).floor().clamp(0.0, l.cols as f32 - 1.0) as usize;
-            let row = ((y - b.top - BAND_TITLE) / l.tile_h).floor().max(0.0) as usize;
-            let g = (row * l.cols + col).min(n);
+            // At the sides of the band, the folder's page turns (after a moment).
+            let gw = l.cols as f32 * l.tile_w;
+            let edge = if x < l.x - 10.0 { -1 } else if x > l.x + gw + 10.0 { 1 } else { 0 };
+            let fpage = self.grade.fpage;
+            let pages = (n + 1).div_ceil(FOLDER_PER);
             let d = self.grade.drag.as_mut().unwrap();
+            if edge != 0 {
+                let flip = match d.edge {
+                    Some((e, t)) if e == edge => now.duration_since(t) >= DWELL_EDGE,
+                    _ => {
+                        d.edge = Some((edge, now));
+                        false
+                    }
+                };
+                d.cand = None;
+                if flip {
+                    d.edge = Some((edge, now));
+                    let p = (fpage as i32 + edge).clamp(0, pages as i32 - 1) as usize;
+                    self.grade_set_fpage(p);
+                }
+                self.dirty = true;
+                return;
+            }
+            d.edge = None;
+            let col = ((x - l.x) / l.tile_w).floor().clamp(0.0, l.cols as f32 - 1.0) as usize;
+            let row = (((y - b.top - BAND_TITLE) / l.tile_h).floor().max(0.0) as usize).min(FOLDER_ROWS - 1);
+            let g = (fpage * FOLDER_PER + row * l.cols + col).min(n);
             set_cand(d, (g != d.gap).then_some(Cand::Move(g)), now);
             self.dirty = true;
             return;
@@ -1417,17 +1788,17 @@ impl Glove {
                 return;
             }
             let closed = *self.grade.closed_at.get_or_insert_with(Instant::now);
-            if closed.elapsed() >= KEEP_CLOSED && self.grade.grid_tex.is_some() {
+            // The tiles (CPU) and the blurred background stay, ready for the next opening:
+            // only the textures of the tiles and of the grid go.
+            let g = &self.grade;
+            let held = !g.tile_gpu.is_empty() || g.grid_tex.is_some() || g.fold_gpu.is_some();
+            if closed.elapsed() >= KEEP_CLOSED && held {
                 let g = &mut self.grade;
                 g.grid_tex = None;
-                g.field_tex = None;
-                g.bg = None;
-                g.tiles.clear();
                 g.tile_gpu.clear();
                 g.merge_tex = None;
+                g.fold_gpu = None;
                 g.pos.clear();
-                g.apps = Vec::new();
-                g.top = Vec::new();
                 g.folder = None;
                 g.fold = 0.0;
                 g.closed_at = None;
@@ -1443,7 +1814,7 @@ impl Glove {
         let (sw, sh) = self.output_size();
         let l = self.grade_layout();
         use std::hash::{Hash, Hasher};
-        let base = self.theme_gen ^ (sc.to_bits() as u64) ^ ((l.icon as u64) << 40);
+        let base = self.grade_tiles_base(&l, sc);
 
         // Fundo: o papel de parede desfocado e escurecido.
         let bg_key = (sw, sh, self.theme_gen);
@@ -1467,14 +1838,45 @@ impl Glove {
             self.grade.tile_gpu.clear();
             self.grade.tiles_base = base;
         }
+        // The pages sliding to their place (or under the mouse): where they are now.
+        if let Some((from, start)) = self.grade.view_anim {
+            let t = start.elapsed().as_secs_f32() / slide();
+            self.grade.view = from * (1.0 - ease_out(t));
+            if t >= 1.0 {
+                self.grade.view = 0.0;
+                self.grade.view_anim = None;
+            }
+        }
+        if let Some((from, start)) = self.grade.fview_anim {
+            let t = start.elapsed().as_secs_f32() / slide();
+            self.grade.fview = from * (1.0 - ease_out(t));
+            if t >= 1.0 {
+                self.grade.fview = 0.0;
+                self.grade.fview_anim = None;
+            }
+        }
         let slots = self.grade_slots(&l);
+        let side = self.grade_side_tiles(&l);
+        let fside = self.grade_folder_side_tiles(&l, slots.band_geo.as_ref());
         let mut need: Vec<Item> = slots.main.iter().filter_map(|s| s.0).collect();
         need.extend(slots.band.iter().filter_map(|s| s.0.map(Item::App)));
+        need.extend(side.iter().map(|s| s.0));
+        need.extend(fside.iter().map(|s| s.0));
         if let Some(d) = &self.grade.drag {
             need.push(d.entry.item());
         }
+        // The tiles not ready yet: only what fits in the frame's time; the others come in
+        // the next frames (never one long frame with all of them).
+        let t0 = Instant::now();
+        let mut missing = false;
         for it in &need {
-            self.grade_ensure_tile(*it, &l, sc);
+            let room = t0.elapsed().as_secs_f32() * 1000.0 < OPEN_BUDGET_MS;
+            if !self.grade_ensure_tile(*it, &l, sc, room) {
+                missing = true;
+            }
+        }
+        if missing {
+            self.dirty = true;
         }
 
         // Deslizar até o lugar (só no modo de edição).
@@ -1505,11 +1907,21 @@ impl Glove {
             self.grade.easing = false;
         }
 
-        // Pasta abrindo ou fechando (sem arrastar, editar ou renomear): camadas prontas, que a
-        // GPU move a cada quadro. Antes a grade inteira era redesenhada a cada quadro.
+        // What draws this frame (all on the GPU but the rare cases):
+        // - a folder open or opening, with nothing being edited: the ready layers
+        //   (`fold_gpu`), and the apps of the folder's page as tiles of their own;
+        // - no folder: each tile of the page (and of the one beside, while sliding) as a
+        //   texture of its own, moved (and turned in the edit mode) by the GPU;
+        // - a folder in the edit mode, a rename or a search with nothing found: the grid
+        //   drawn on the CPU, as before.
         let g = &self.grade;
-        let fold_gpu = g.fold_anim.is_some() && !g.edit && g.drag.is_none() && g.rename.is_none() && !self.searching() && self.grade_band_at(&l, 1.0).is_some();
+        let band_now = slots.band_geo.is_some() || g.fold_anim.is_some();
+        let cpu_band = band_now && (g.edit || g.drag.is_some() || g.rename.is_some() || self.searching());
+        let fold_gpu = band_now && !cpu_band && self.grade_band_at(&l, 1.0).is_some();
+        let empty_search = self.searching() && slots.main.iter().all(|s| s.0.is_none());
+        let tiles = !band_now && !empty_search && g.rename.is_none();
         self.grade.fold_gpu_on = fold_gpu;
+        self.grade.jiggle_on = tiles;
         if fold_gpu {
             let mut k = std::collections::hash_map::DefaultHasher::new();
             (base, self.grade.folder, self.grade.page, self.grade.ver, sw, sh).hash(&mut k);
@@ -1517,36 +1929,38 @@ impl Glove {
             if self.grade.fold_gpu.as_ref().map(|f| f.key) != Some(key) {
                 self.grade.fold_gpu = self.build_fold_gpu(&l, key);
             }
-            self.grade_tick();
+            self.grade_build_band_parts(&l, &slots, &fside, sc);
         } else {
             self.grade.fold_gpu = None;
+            self.grade.band_parts.clear();
+            self.grade.back_parts.clear();
         }
-        // Edit mode with nothing else moving (no folder open, no page sliding, no search,
-        // no rename): the tiles go to the GPU and it turns them.
-        let g = &self.grade;
-        let jiggle = g.edit && !fold_gpu && g.fold_anim.is_none() && slots.band_geo.is_none() && g.rename.is_none() && g.slide.is_none() && !self.searching();
-        self.grade.jiggle_on = jiggle;
-        if jiggle {
-            self.grade_build_jiggle(&l, &slots, sc);
+        if tiles {
+            self.grade_build_tiles(&l, &slots, &side, sc);
         } else {
             self.grade.jiggle.clear();
             self.grade.merge_at_pos = None;
-            if !self.grade.edit {
-                self.grade.tile_gpu.clear();
+        }
+        if !fold_gpu && !tiles {
+            self.grade.highlight_at = None;
+        }
+        // Moving: the next frame right after this one, at the screen's own pace (60 Hz,
+        // 120 Hz…); the tick only keeps it going when no frame goes out.
+        let g = &self.grade;
+        let moving = g.edit || g.drag.is_some() || g.fold_anim.is_some() || g.easing || g.view_anim.is_some() || g.fview_anim.is_some();
+        // The grid on the CPU: each frame when something moves, else only when it changes.
+        if !fold_gpu && !tiles {
+            let mut k = std::collections::hash_map::DefaultHasher::new();
+            (base, &self.grade.query, self.grade.folder, self.grade.page, self.grade.fpage, self.grade.selected, sw, sh, self.grade.ver, self.grade.fold.to_bits()).hash(&mut k);
+            (&self.grade.rename, caret && self.grade.rename.is_some()).hash(&mut k);
+            let key = k.finish();
+            if moving || self.grade.grid_tex.as_ref().map(|t| t.0) != Some(key) {
+                self.grade.grid_tex = self.draw_grade_grid(&l, &slots, caret).map(|c| (key, to_tex(c)));
             }
+        } else {
+            self.grade.grid_tex = None;
         }
-        // A grade: a cada quadro quando há movimento; senão, só quando algo muda.
-        let animating = !fold_gpu && (self.grade.edit || self.grade.drag.is_some() || self.grade.fold_anim.is_some() || self.grade.easing);
-        let mut k = std::collections::hash_map::DefaultHasher::new();
-        (base, &self.grade.query, self.grade.folder, self.grade.page, self.grade.selected, sw, sh, self.grade.ver, self.grade.fold.to_bits()).hash(&mut k);
-        (&self.grade.rename, caret && self.grade.rename.is_some()).hash(&mut k);
-        let key = k.finish();
-        if !fold_gpu && !jiggle && (animating || self.grade.grid_tex.as_ref().map(|t| t.0) != Some(key)) {
-            self.grade.grid_tex = self.draw_grade_grid(&l, &slots, caret).map(|c| (key, to_tex(c)));
-        }
-        if animating {
-            // The next frame right after this one, at the screen's own pace (60 Hz, 120 Hz…);
-            // the tick only keeps it going when no frame goes out.
+        if moving {
             self.dirty = true;
             self.grade_tick();
         }
@@ -1559,25 +1973,204 @@ impl Glove {
             self.grade.dots_tex = None;
         } else if self.grade.dots_tex.as_ref().map(|t| t.0) != Some(key) {
             let fold = smooth(self.grade.fold);
-            let sc = self.scale() as f32;
-            let page = self.grade.page;
-            self.grade.dots_tex = Canvas::new((pages as f32 - 1.0) * 18.0 + 16.0, 16.0, sc)
-                .map(|mut c| {
-                    for p in 0..pages {
-                        let a = if p == page { 240.0 } else { 90.0 } * (1.0 - fold);
-                        c.fill(circle(8.0 + p as f32 * 18.0, 8.0, 3.5), &solid(rgba(255, 255, 255, a as u8)));
-                    }
-                    c
-                })
-                .map(|c| (key, to_tex(c)));
+            self.grade.dots_tex = dots_canvas(pages, self.grade.page, 1.0 - fold, sc).map(|c| (key, to_tex(c)));
         }
-        // Páginas deslizando: um quadro novo a cada vez até acabar.
-        if let Some((_, _, start)) = &self.grade.slide {
-            if start.elapsed().as_secs_f32() >= slide() {
-                self.grade.slide = None;
+        // The dots of the open folder's pages.
+        let fpages = slots.band_geo.map_or(0, |b| b.pages);
+        if fpages < 2 {
+            self.grade.fdots_tex = None;
+        } else {
+            let key = (fpages as u64) << 32 | self.grade.fpage as u64 ^ (sc.to_bits() as u64) << 40;
+            if self.grade.fdots_tex.as_ref().map(|t| t.0) != Some(key) {
+                self.grade.fdots_tex = dots_canvas(fpages, self.grade.fpage, 1.0, sc).map(|c| (key, to_tex(c)));
             }
-            self.dirty = true;
         }
+    }
+
+    /// The tiles of the page beside the one in view while it slides or is dragged: the
+    /// tile and where it is on the screen (with the page's offset).
+    fn grade_side_tiles(&self, l: &Layout) -> Vec<(Item, f32, f32)> {
+        let g = &self.grade;
+        if g.view.abs() < 0.5 || g.folder.is_some() {
+            return Vec::new();
+        }
+        let per = l.per_page();
+        let w = l.tex.2;
+        let (p, off) = if g.view > 0.0 {
+            if g.page == 0 {
+                return Vec::new();
+            }
+            (g.page - 1, g.view - w)
+        } else {
+            (g.page + 1, g.view + w)
+        };
+        self.main_list()
+            .into_iter()
+            .enumerate()
+            .skip(p * per)
+            .take(per)
+            .map(|(k, it)| {
+                let (x, y) = l.slot_pos(k % per);
+                (it, x + off, y)
+            })
+            .collect()
+    }
+
+    /// The same for the open folder's pages (inside the band).
+    fn grade_folder_side_tiles(&self, l: &Layout, band: Option<&Band>) -> Vec<(Item, f32, f32)> {
+        let g = &self.grade;
+        let Some(b) = band else { return Vec::new() };
+        if g.fview.abs() < 0.5 {
+            return Vec::new();
+        }
+        let w = l.tex.2;
+        let (p, off) = if g.fview > 0.0 {
+            if g.fpage == 0 {
+                return Vec::new();
+            }
+            (g.fpage - 1, g.fview - w)
+        } else {
+            (g.fpage + 1, g.fview + w)
+        };
+        self.folder_page_apps(p)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(k, a)| Some((Item::App(a?), l.x + (k % l.cols) as f32 * l.tile_w + off, b.top + BAND_TITLE + (k / l.cols) as f32 * l.tile_h)))
+            .collect()
+    }
+
+    /// The textures (with the margin) of these tiles, made from the ready tiles; the ones
+    /// not in use go when there are many.
+    /// Readies the textures of `wanted` (all of them now) and of `extra` (the pages beside,
+    /// ahead of time: at most `EXTRA_BUDGET_MS` a frame). True: some of `extra` remain.
+    fn grade_upload_tiles(&mut self, wanted: &[Item], extra: &[Item], l: &Layout, sc: f32) -> bool {
+        let m = tile_margin(l);
+        let t0 = Instant::now();
+        let mut more = false;
+        for (k, it) in wanted.iter().chain(extra).enumerate() {
+            let Some((key, tile)) = self.grade.tiles.get(it) else { continue };
+            if self.grade.tile_gpu.get(it).is_some_and(|t| t.0 == *key) {
+                continue;
+            }
+            if k >= wanted.len() && t0.elapsed().as_secs_f32() * 1000.0 >= EXTRA_BUDGET_MS {
+                more = true;
+                break;
+            }
+            // The tile already has the margin: its pixels go as they are (a copy, no drawing).
+            if let Some(mut c) = Canvas::new(l.tile_w + 2.0 * m, l.tile_h + 2.0 * m, sc) {
+                if c.pm.width() == tile.pm.width() && c.pm.height() == tile.pm.height() {
+                    c.pm = tile.pm.clone();
+                } else {
+                    c.draw_pixmap_t(tile.pm.as_ref(), &PixmapPaint { quality: FilterQuality::Nearest, ..Default::default() }, Transform::identity());
+                }
+                self.grade.tile_gpu.insert(*it, (*key, to_tex(c)));
+            }
+        }
+        if self.grade.tile_gpu.len() > 4 * l.per_page() {
+            let keep: std::collections::HashSet<Item> = wanted.iter().chain(extra).copied().collect();
+            self.grade.tile_gpu.retain(|k, _| keep.contains(k));
+        }
+        more
+    }
+
+    /// The highlight of the item under the mouse (or chosen by the keyboard).
+    fn grade_ensure_highlight(&mut self, l: &Layout, sc: f32) {
+        let key = (l.tile_w.to_bits() as u64) << 32 | l.tile_h.to_bits() as u64 ^ sc.to_bits() as u64;
+        if self.grade.highlight_tex.as_ref().map(|t| t.0) != Some(key) {
+            self.grade.highlight_tex = Canvas::new(l.tile_w, l.tile_h, sc).map(|mut c| {
+                c.fill(rrect(6.0, 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 46)));
+                (key, to_tex(c))
+            });
+        }
+    }
+
+    /// The apps of the open folder's page (and of the page beside it, sliding) as tiles of
+    /// their own, cut to the band while it opens or closes.
+    fn grade_build_band_parts(&mut self, l: &Layout, slots: &Slots, fside: &[(Item, f32, f32)], sc: f32) {
+        let mut wanted: Vec<Item> = slots.band.iter().filter_map(|s| s.0.map(Item::App)).collect();
+        wanted.extend(fside.iter().map(|s| s.0));
+        wanted.extend(slots.main.iter().filter_map(|s| s.0));
+        self.grade_upload_tiles(&wanted, &[], l, sc);
+        let g = &self.grade;
+        let m = tile_margin(l);
+        let th = l.tile_h + 2.0 * m;
+        // The page: each tile moved with the band (up above it, down below it), dimmed but
+        // the open folder, and cut to the grid's area (nothing goes over the search field).
+        let open = g.folder.map(Item::Folder);
+        let dim = 1.0 - 0.78 * smooth(g.fold);
+        let (gtop, gbot) = (l.tex.1, l.tex.1 + l.tex.3);
+        let mut back = Vec::new();
+        for (it, x, y) in slots.main.iter().filter_map(|s| s.0.map(|it| (it, s.1, s.2))) {
+            let (tx, ty) = (x - m, y - m);
+            let start = (gtop - ty).max(0.0);
+            let end = (gbot - ty).min(th);
+            if end - start < 1.0 {
+                continue;
+            }
+            let crop = if start > 0.0 || end < th { Some((start, end - start)) } else { None };
+            back.push((it, (tx, ty + start), crop, if Some(it) == open { 1.0 } else { dim }));
+        }
+        self.grade.back_parts = back;
+        let g = &self.grade;
+        let Some(b) = slots.band_geo else {
+            self.grade.band_parts.clear();
+            self.grade.highlight_at = None;
+            return;
+        };
+        let (top, bot) = (b.top, b.top + b.h);
+        let mut parts = Vec::new();
+        let items = slots.band.iter().filter_map(|s| s.0.map(|a| (Item::App(a), s.1 + g.fview, s.2))).chain(fside.iter().copied());
+        for (it, x, y) in items {
+            let (tx, ty) = (x - m, y - m);
+            let start = (top - ty).max(0.0);
+            let end = (bot - ty).min(th);
+            if end - start < 1.0 {
+                continue;
+            }
+            let crop = if start > 0.0 || end < th { Some((start, end - start)) } else { None };
+            parts.push((it, (tx, ty + start), crop, 1.0));
+        }
+        let first = g.fpage * FOLDER_PER;
+        let hl = g.selected.filter(|_| g.fold_anim.is_none() && g.fview.abs() < 0.5).and_then(|s| s.checked_sub(first)).and_then(|k| slots.band.get(k)).map(|s| (s.1, s.2));
+        self.grade.band_parts = parts;
+        self.grade.highlight_at = hl;
+        if hl.is_some() {
+            self.grade_ensure_highlight(l, sc);
+        }
+    }
+
+    /// The open folder's band tiles for the renderer: the texture, the corner, the cut and
+    /// the size to draw.
+    pub fn grade_band_parts(&self, back: bool) -> Vec<(&Tex, (f32, f32), Option<(f32, f32)>, (f32, f32), f32)> {
+        let l = self.grade_layout();
+        let m = tile_margin(&l);
+        let tw = l.tile_w + 2.0 * m;
+        let th = l.tile_h + 2.0 * m;
+        if back { &self.grade.back_parts } else { &self.grade.band_parts }
+            .iter()
+            .filter_map(|(it, at, crop, a)| {
+                let t = &self.grade.tile_gpu.get(it)?.1;
+                let h = crop.map_or(th, |c| c.1);
+                Some((t, *at, *crop, (tw, h), *a))
+            })
+            .collect()
+    }
+
+    /// The highlight and where it goes this frame.
+    pub fn grade_highlight(&self) -> Option<(&Tex, (f32, f32))> {
+        Some((&self.grade.highlight_tex.as_ref()?.1, self.grade.highlight_at?))
+    }
+
+    /// Where the dots of the open folder's pages go.
+    pub fn grade_fdots_pos(&self) -> Option<Point<i32, Logical>> {
+        self.grade.fdots_tex.as_ref()?;
+        let l = self.grade_layout();
+        let b = self.grade_band(&l)?;
+        if self.grade.fold_anim.is_some() {
+            return None;
+        }
+        let (x0, cy) = self.grade_fdots_center(&l, &b);
+        Some(((x0 - 8.0).round() as i32, (cy - 8.0).round() as i32).into())
     }
 
     /// Canto da imagem das bolinhas das páginas.
@@ -1588,17 +2181,9 @@ impl Glove {
         ((x0 - 8.0).round() as i32, (l.dots_y() - 8.0).round() as i32).into()
     }
 
-    /// Deslocamento lateral da página nova e da que sai, durante a troca de página.
-    pub fn grade_slide_offsets(&self) -> Option<(i32, i32)> {
-        let (_, dir, start) = self.grade.slide.as_ref()?;
-        let t = (start.elapsed().as_secs_f32() / slide()).min(1.0);
-        // Começa rápido e freia no fim (como o Launchpad).
-        let e = 1.0 - (1.0 - t).powi(3);
-        let w = self.output_size().0 as f32;
-        Some(((dir * (1.0 - e) * w).round() as i32, (-dir * e * w).round() as i32))
-    }
-
-    fn grade_ensure_tile(&mut self, it: Item, l: &Layout, sc: f32) {
+    /// The tile of `it` ready (drawn now when missing and `room` allows): false when it is
+    /// still missing.
+    fn grade_ensure_tile(&mut self, it: Item, l: &Layout, sc: f32, room: bool) -> bool {
         use std::hash::{Hash, Hasher};
         let folder = match it {
             Item::Folder(id) => self.grade.top.iter().find_map(|e| match e {
@@ -1614,11 +2199,15 @@ impl Glove {
         }
         let key = k.finish();
         if self.grade.tiles.get(&it).is_some_and(|t| t.0 == key) {
-            return;
+            return true;
         }
-        if let Some(c) = draw_tile(&self.fonts, l, &self.grade.apps, it, folder, sc) {
+        if !room {
+            return false;
+        }
+        if let Some(c) = draw_tile(&self.fonts, l, &self.grade.apps, it, folder, sc, tile_margin(l)) {
             self.grade.tiles.insert(it, (key, c));
         }
+        true
     }
 
     /// Desenha uma vez as camadas da animação da pasta (ver `FoldGpu`).
@@ -1627,44 +2216,24 @@ impl Glove {
         let id = self.grade.folder?;
         let sc = self.scale() as f32;
         let f = &self.fonts;
-        let (ox, oy, w, h) = l.tex;
-        let per = l.per_page();
-        let open = Item::Folder(id);
-        // A página, sem a pasta aberta.
-        let mut rest = Canvas::new(w, h, sc)?;
-        let mut tile_at = None;
-        for (k, it) in self.main_list().into_iter().enumerate().skip(self.grade.page * per).take(per) {
-            let (x, y) = l.slot_pos(k % per);
-            if it == open {
-                tile_at = Some((x, y));
-                continue;
-            }
-            if let Some((_, t)) = self.grade.tiles.get(&it) {
-                blit(&mut rest, t, l, x - ox, y - oy, 0.0, 1.0, 1.0);
-            }
-        }
+        let (ox, _, w, _) = l.tex;
+        let _ = id;
+        // The page and the folder's tile are tiles of their own (only moved and dimmed).
         let folder = self.folder_ref();
-        let tile = tile_at.and_then(|p| draw_tile(f, l, &self.grade.apps, open, folder, sc).map(|c| (to_tex(c), p)));
         // A faixa aberta de todo, com o bico acima.
         let mut body = Canvas::new(w, b.full_h + NOTCH, sc)?;
         let label = folder.map(|f| f.label()).unwrap_or_default();
-        let at = Band { top: NOTCH, h: b.full_h, full_h: b.full_h, up: 0.0, split: NOTCH, notch_x: b.notch_x - ox };
+        let at = Band { top: NOTCH, h: b.full_h, full_h: b.full_h, up: 0.0, split: NOTCH, notch_x: b.notch_x - ox, rows: b.rows, pages: b.pages };
         let title = self.grade_title_rect(l, &b);
         let title = (title.0 - ox, title.1 - b.top + NOTCH, title.2, title.3);
+        // The apps go on top as tiles of their own (they slide between the folder's pages).
         draw_band(&mut body, f, l, &at, (0.0, 0.0), &label, None, false, title, true);
-        let apps: Vec<usize> = folder.map(|f| f.apps.clone()).unwrap_or_default();
-        for (j, a) in apps.iter().enumerate() {
-            if let Some((_, t)) = self.grade.tiles.get(&Item::App(*a)) {
-                let (x, y) = (l.x + (j % l.cols) as f32 * l.tile_w - ox, NOTCH + BAND_TITLE + (j / l.cols) as f32 * l.tile_h);
-                blit(&mut body, t, l, x, y, 0.0, 1.0, 1.0);
-            }
-        }
         let mut bottom = Canvas::new(w, 10.0, sc)?;
         draw_band_bottom(&mut bottom, w, 10.0, 10.0);
         let gl = glow();
         let mut glow_c = Canvas::new(gl.w, gl.h, gl.scale)?;
         glow_c.draw_canvas(gl, 0.0, 0.0);
-        Some(FoldGpu { key, rest: to_tex(rest), tile, body: to_tex(body), bottom: to_tex(bottom), glow: to_tex(glow_c) })
+        Some(FoldGpu { key, rest: None, tile: None, body: to_tex(body), bottom: to_tex(bottom), glow: to_tex(glow_c) })
     }
 
     /// Onde vai cada camada da animação da pasta neste quadro: (camada, posição, recorte
@@ -1771,7 +2340,7 @@ impl Glove {
                 let Some(a) = *a else { continue };
                 let it = Item::App(a);
                 let (x, y) = place(it, *tx, *ty);
-                let j = slots.band.iter().position(|s| s.0 == Some(a)).unwrap_or(0);
+                let j = g.fpage * FOLDER_PER + slots.band.iter().position(|s| s.0 == Some(a)).unwrap_or(0);
                 if g.selected == Some(j) && !g.edit {
                     c.fill(rrect(x - ox + 6.0, y - oy + 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 40)));
                 }
@@ -1791,6 +2360,16 @@ impl Glove {
     }
 }
 
+/// The dots of `pages` pages (the current one lit), with the opacity `a`.
+fn dots_canvas(pages: usize, page: usize, a: f32, sc: f32) -> Option<Canvas> {
+    let mut c = Canvas::new((pages as f32 - 1.0) * 18.0 + 16.0, 16.0, sc)?;
+    for p in 0..pages {
+        let al = if p == page { 240.0 } else { 90.0 } * a;
+        c.fill(circle(8.0 + p as f32 * 18.0, 8.0, 3.5), &solid(rgba(255, 255, 255, al as u8)));
+    }
+    Some(c)
+}
+
 /// The turn of a tile in edit mode, in degrees (0 outside it): each tile with its own phase.
 fn jiggle_angle(g: &Grade, it: Item) -> f32 {
     if !g.edit {
@@ -1806,32 +2385,41 @@ fn jiggle_angle(g: &Grade, it: Item) -> f32 {
 }
 
 impl Glove {
-    /// Edit mode on the GPU: the textures of the tiles (made once each) and what to draw
-    /// this frame, the same places, turns and order as `draw_grade_grid`.
-    fn grade_build_jiggle(&mut self, l: &Layout, slots: &Slots, sc: f32) {
+    /// The grid on the GPU: each tile a texture of its own (made once), and what to draw
+    /// this frame, front first: the dragged tile, the tiles of the page (in their place, or
+    /// sliding to it in the edit mode, turning there) and those of the page beside while
+    /// the pages slide. The highlight of the item under the mouse is a piece of its own.
+    fn grade_build_tiles(&mut self, l: &Layout, slots: &Slots, side: &[(Item, f32, f32)], sc: f32) {
         use std::hash::{Hash, Hasher};
         let m = tile_margin(l);
-        let pad = (m * sc).round();
-        // The textures: a tile with its margin, made again only when the tile changes.
         let mut wanted: Vec<Item> = slots.main.iter().filter_map(|s| s.0).collect();
+        wanted.extend(side.iter().map(|s| s.0));
         if let Some(d) = &self.grade.drag {
             wanted.push(d.entry.item());
         }
-        for it in &wanted {
-            let Some((key, tile)) = self.grade.tiles.get(it) else { continue };
-            if self.grade.tile_gpu.get(it).is_some_and(|t| t.0 == *key) {
-                continue;
+        // The pages beside, ready ahead of time (a page turn then only moves textures).
+        let per = l.per_page();
+        let page = self.grade.page;
+        let extra: Vec<Item> = if self.grade.folder.is_none() {
+            let list = self.main_list();
+            let near = |p: usize| list.iter().skip(p * per).take(per).copied().collect::<Vec<_>>();
+            let mut e = near(page + 1);
+            if page > 0 {
+                e.extend(near(page - 1));
             }
-            if let Some(mut c) = Canvas::new(l.tile_w + 2.0 * m, l.tile_h + 2.0 * m, sc) {
-                c.draw_pixmap_t(tile.pm.as_ref(), &PixmapPaint { quality: FilterQuality::Nearest, ..Default::default() }, Transform::from_translate(pad, pad));
-                self.grade.tile_gpu.insert(*it, (*key, to_tex(c)));
-            }
+            e
+        } else {
+            Vec::new()
+        };
+        if self.grade_upload_tiles(&wanted, &extra, l, sc) {
+            self.dirty = true;
         }
         let g = &self.grade;
         let per = l.per_page();
+        let view = g.view;
         let dragged = g.drag.as_ref().map(|d| d.entry.item());
         let merge_at = g.drag.as_ref().and_then(|d| d.merge.map(|mi| if mi < d.gap { mi } else { mi + 1 }));
-        let mut parts = Vec::new();
+        let mut parts = Vec::with_capacity(wanted.len());
         // Front first: the dragged tile, then the others (a later one is drawn over an
         // earlier one, as on the CPU).
         if let (Some(d), Some(it)) = (&g.drag, dragged) {
@@ -1844,10 +2432,25 @@ impl Glove {
             if merge_at == Some(g.page * per + k) {
                 merge_pos = Some((x + (l.tile_w - l.icon) / 2.0 - 10.0, y + 10.0 - 10.0));
             }
-            parts.push((it, (x - m, y - m), jiggle_angle(g, it), 1.0, 1.0));
+            parts.push((it, (x + view - m, y - m), jiggle_angle(g, it), 1.0, 1.0));
         }
+        for (it, x, y) in side.iter().rev() {
+            parts.push((*it, (x - m, y - m), jiggle_angle(g, *it), 1.0, 1.0));
+        }
+        let first = g.page * per;
+        let hl = g
+            .selected
+            .filter(|_| !g.edit && g.drag.is_none() && view.abs() < 0.5)
+            .and_then(|s| s.checked_sub(first))
+            .and_then(|k| slots.main.get(k))
+            .filter(|s| s.0.is_some())
+            .map(|s| (s.1, s.2));
         self.grade.jiggle = parts;
         self.grade.merge_at_pos = merge_pos;
+        self.grade.highlight_at = hl;
+        if hl.is_some() {
+            self.grade_ensure_highlight(l, sc);
+        }
         // The glass frame of "becomes a folder" (made again only when the icon size changes).
         let mut k = std::collections::hash_map::DefaultHasher::new();
         (l.icon.to_bits(), sc.to_bits()).hash(&mut k);
@@ -1914,7 +2517,10 @@ fn blit(c: &mut Canvas, tile: &Canvas, l: &Layout, x: f32, y: f32, angle: f32, z
         return;
     }
     let s = c.scale;
-    let (cx, cy) = (l.tile_w / 2.0 * s, (10.0 + l.icon / 2.0) * s);
+    // The tile has the margin around it (`tile_margin`).
+    let m = tile_margin(l);
+    let (x, y) = (x - m, y - m);
+    let (cx, cy) = ((m + l.tile_w / 2.0) * s, (m + 10.0 + l.icon / 2.0) * s);
     let mut t = Transform::from_translate((x * s).round(), (y * s).round());
     let turned = angle != 0.0 || zoom != 1.0;
     if turned {
@@ -1930,10 +2536,12 @@ fn shadowed(c: &mut Canvas, f: &Fonts, t: &str, x: f32, y: f32, px: f32, bold: b
 }
 
 /// Um ladrilho: o ícone (ou o quadro da pasta) e o nome embaixo.
-fn draw_tile(f: &Fonts, l: &Layout, apps: &[App], it: Item, folder: Option<&Folder>, sc: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(l.tile_w, l.tile_h, sc)?;
+/// `m`: a transparent margin around it (the GPU texture of the tile is this picture as it
+/// is: the margin leaves room to turn it in the edit mode).
+fn draw_tile(f: &Fonts, l: &Layout, apps: &[App], it: Item, folder: Option<&Folder>, sc: f32, m: f32) -> Option<Canvas> {
+    let mut c = Canvas::new(l.tile_w + 2.0 * m, l.tile_h + 2.0 * m, sc)?;
     let s = l.icon;
-    let (ix, iy) = ((l.tile_w - s) / 2.0, 10.0);
+    let (ix, iy) = (m + (l.tile_w - s) / 2.0, m + 10.0);
     let name = match it {
         Item::App(a) => {
             let app = apps.get(a)?;
@@ -1949,7 +2557,7 @@ fn draw_tile(f: &Fonts, l: &Layout, apps: &[App], it: Item, folder: Option<&Fold
     let px = 12.5;
     let label = f.ellipsize(&name, px, false, l.tile_w - 10.0);
     let lw = f.measure(&label, px, false);
-    shadowed(&mut c, f, &label, (l.tile_w - lw) / 2.0, iy + s + 18.0, px, false);
+    shadowed(&mut c, f, &label, m + (l.tile_w - lw) / 2.0, iy + s + 18.0, px, false);
     Some(c)
 }
 
@@ -1967,6 +2575,24 @@ fn draw_folder(c: &mut Canvas, f: &Fonts, apps: &[App], members: &[usize], x: f3
 }
 
 /// Tecido escuro (fios finos com um pouco de ruído), para a faixa da pasta.
+/// Fills the device rows [y0, y1) of `pm` with the cloth, as copies of its rows (the
+/// cloth is opaque, and the pattern in `draw_band` lies on the device pixels 1:1).
+fn linen_rows(pm: &mut Pixmap, y0: f32, y1: f32) {
+    let t = linen();
+    let (tw, th) = (t.width() as usize, t.height() as usize);
+    let (w, h) = (pm.width() as usize, pm.height() as usize);
+    let (y0, y1) = (y0.max(0.0) as usize, (y1.max(0.0) as usize).min(h));
+    let src = t.data();
+    let dst = pm.data_mut();
+    for y in y0..y1 {
+        let srow = &src[(y % th) * tw * 4..(y % th + 1) * tw * 4];
+        let drow = &mut dst[y * w * 4..(y + 1) * w * 4];
+        for chunk in drow.chunks_mut(tw * 4) {
+            chunk.copy_from_slice(&srow[..chunk.len()]);
+        }
+    }
+}
+
 fn linen() -> &'static Pixmap {
     static P: OnceLock<Pixmap> = OnceLock::new();
     P.get_or_init(|| {
@@ -2022,21 +2648,29 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
         let t = Transform::from_translate(((gx - gw / 2.0) * s).round(), ((gy - gh / 2.0) * s).round()).pre_scale(gw * s / 64.0, gh * s / 64.0);
         c.draw_pixmap_t(g.pm.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, opacity: open, ..Default::default() }, t);
     }
-    // O tecido, com o bico.
+    // O tecido, com o bico. On the GPU path (a fresh canvas of its own) the full-width body
+    // goes as rows copied from the cloth (no sampling: the cloth is opaque and lies 1:1 on
+    // the device pixels), and only the beak as a shape.
     let notch = 11.0_f32.min(b.h);
-    let mut pb = PathBuilder::new();
-    pb.move_to(0.0, top);
-    pb.line_to(nx - notch, top);
-    pb.line_to(nx, top - notch);
-    pb.line_to(nx + notch, top);
-    pb.line_to(w, top);
-    pb.line_to(w, bot);
-    pb.line_to(0.0, bot);
-    pb.close();
-    let shape = pb.finish();
     let pattern = tiny_skia::Pattern::new(linen().as_ref(), tiny_skia::SpreadMode::Repeat, FilterQuality::Nearest, 1.0, Transform::from_scale(1.0 / s, 1.0 / s));
     let paint = tiny_skia::Paint { shader: pattern, anti_alias: true, ..Default::default() };
-    c.fill(shape, &paint);
+    let mut pb = PathBuilder::new();
+    if gpu {
+        linen_rows(&mut c.pm, (top * s).round(), (bot * s).round());
+        pb.move_to(nx - notch, top + 0.5);
+        pb.line_to(nx, top - notch);
+        pb.line_to(nx + notch, top + 0.5);
+    } else {
+        pb.move_to(0.0, top);
+        pb.line_to(nx - notch, top);
+        pb.line_to(nx, top - notch);
+        pb.line_to(nx + notch, top);
+        pb.line_to(w, top);
+        pb.line_to(w, bot);
+        pb.line_to(0.0, bot);
+    }
+    pb.close();
+    c.fill(pb.finish(), &paint);
     // Sombra de dentro, em cima e embaixo, e as linhas claras das bordas.
     let sh = 10.0_f32.min(b.h / 2.0);
     c.fill_rect(0.0, top, w, sh, &vgrad(top, top + sh, &[(0.0, rgba(0, 0, 0, 110)), (1.0, rgba(0, 0, 0, 0))]));
@@ -2232,15 +2866,32 @@ mod tests {
     }
 
     #[test]
+    fn seven_by_five_with_bigger_icons() {
+        // 1536 × 864 points (Full HD at 1.25): still 7 × 5, icons over 72 points.
+        let l = Layout::new(Rectangle::new((0, 24).into(), (1536, 780).into()));
+        assert_eq!((l.cols, l.rows), (7, 5));
+        assert!(l.icon > 72.0 && l.icon <= 128.0, "icon {}", l.icon);
+        assert!(l.y + 5.0 * l.tile_h <= 24.0 + 780.0);
+        // A small screen: the icons shrink, never below 48.
+        let s = Layout::new(Rectangle::new((0, 22).into(), (1024, 690).into()));
+        assert_eq!((s.cols, s.rows), (7, 5));
+        assert!(s.icon >= 48.0);
+        // 80 items: 3 pages of 35, 35 and 10.
+        assert_eq!(80usize.div_ceil(l.per_page()), 3);
+        // A folder with 30 apps: 2 pages of 21 and 9.
+        assert_eq!(30usize.div_ceil(FOLDER_PER), 2);
+    }
+
+    #[test]
     fn grade() {
         let l = Layout::new(Rectangle::new((0, 22).into(), (1280, 700).into()));
-        assert!(l.cols >= 3 && l.rows >= 2);
+        assert_eq!((l.cols, l.rows, l.per_page()), (7, 5, 35));
         assert!(l.x >= 0.0 && l.x + l.cols as f32 * l.tile_w <= 1280.0);
         assert!(l.dots_y() <= 722.0);
         assert_eq!(l.tile_at(l.x + 1.0, l.y + 1.0), Some(0));
         assert_eq!(l.tile_at(l.x + l.tile_w + 1.0, l.y + l.tile_h + 1.0), Some(l.cols + 1));
         assert_eq!(l.tile_at(l.x - 1.0, l.y), None);
-        let b = Band { top: 300.0, h: 100.0, full_h: 100.0, up: 0.0, split: 300.0, notch_x: 0.0 };
+        let b = Band { top: 300.0, h: 100.0, full_h: 100.0, up: 0.0, split: 300.0, notch_x: 0.0, rows: 1, pages: 1 };
         assert_eq!((b.shift(200.0), b.shift(300.0)), (200.0, 400.0));
     }
 

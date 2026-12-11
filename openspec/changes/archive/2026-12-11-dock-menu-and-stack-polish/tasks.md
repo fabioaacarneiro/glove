@@ -5,4 +5,4 @@
 
 ## 2. Verificação e publicação
 - [x] 2.1 Capturas no Moderno e no Moderno Escuro (bico) e com a ocultação automática (Dock com o leque)
-- [ ] 2.2 Publicar e arquivar
+- [x] 2.2 Publicar e arquivar

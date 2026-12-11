@@ -1,0 +1,10 @@
+open1 frames=17 fps=13.9 prep_avg=2.25 prep_p95=6.83 prep_max=6.83 build_avg=1.45 render_avg=10.58 render_p95=40.10 render_max=40.10
+open2 frames=17 fps=13.0 prep_avg=1.13 prep_p95=1.49 prep_max=1.49 build_avg=0.44 render_avg=16.26 render_p95=46.57 render_max=46.57
+open3 frames=15 fps=12.4 prep_avg=1.28 prep_p95=1.77 prep_max=1.77 build_avg=0.49 render_avg=18.74 render_p95=45.64 render_max=45.64
+open4 frames=15 fps=12.3 prep_avg=1.21 prep_p95=2.17 prep_max=2.17 build_avg=0.46 render_avg=19.58 render_p95=47.07 render_max=47.07
+open5 frames=15 fps=11.7 prep_avg=1.19 prep_p95=1.67 prep_max=1.67 build_avg=0.50 render_avg=19.83 render_p95=49.52 render_max=49.52
+wheel frames=89 fps=20.7 prep_avg=0.68 prep_p95=1.59 prep_max=4.79 build_avg=0.57 render_avg=26.82 render_p95=45.56 render_max=53.83
+dragpage frames=44 fps=14.2 prep_avg=0.32 prep_p95=1.10 prep_max=1.24 build_avg=0.12 render_avg=21.39 render_p95=38.25 render_max=48.61
+hover frames=13 fps=6.8 prep_avg=0.46 prep_p95=1.06 prep_max=1.06 build_avg=0.15 render_avg=5.69 render_p95=35.14 render_max=35.14
+folder frames=21 fps=8.9 prep_avg=0.79 prep_p95=1.26 prep_max=5.81 build_avg=0.35 render_avg=24.05 render_p95=38.56 render_max=43.67
+edit frames=77 fps=34.1 prep_avg=0.19 prep_p95=0.50 prep_max=0.65 build_avg=0.08 render_avg=25.66 render_p95=31.71 render_max=36.13
