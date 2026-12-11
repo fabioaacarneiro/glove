@@ -1326,7 +1326,7 @@ impl Glove {
         // lugar do cursor que o app tiver pedido.
         if let Some(t) = self.resize_cursor().and_then(|i| self.resize_cursors[i].as_ref()) {
             let k = self.config.access.cursor_size.clamp(1.0, 4.0) as f64;
-            let half = glove_paint::chrome::RESIZE_CURSOR_SIZE as f64 * k / 2.0;
+            let half = glove_paint::cursors::SIDE as f64 * k / 2.0;
             let loc = Point::<f64, Logical>::from((pos.x - half, pos.y - half));
             if let Some(buf) = t.upload(renderer) {
                 let src = Rectangle::from_size((t.px.0 as f64, t.px.1 as f64).into());
@@ -1350,12 +1350,12 @@ impl Glove {
                 );
             }
             CursorImageStatus::Named(icon) => {
-                use smithay::input::pointer::CursorIcon;
-                let (tex, (hx, hy)) = match icon {
-                    CursorIcon::Pointer if self.hand_tex.is_some() => (&self.hand_tex, glove_paint::chrome::HAND_HOTSPOT),
-                    CursorIcon::Text | CursorIcon::VerticalText if self.ibeam_tex.is_some() => (&self.ibeam_tex, glove_paint::chrome::IBEAM_HOTSPOT),
-                    _ => (&self.cursor_tex, glove_paint::chrome::CURSOR_HOTSPOT),
+                let shape = cursor_shape(*icon);
+                let tex = match shape {
+                    glove_paint::cursors::Shape::Arrow => self.cursor_tex.as_ref(),
+                    s => self.named_cursors.get(&s).or(self.cursor_tex.as_ref()),
                 };
+                let (hx, hy) = if self.named_cursors.contains_key(&shape) { shape.hotspot() } else { glove_paint::cursors::Shape::Arrow.hotspot() };
                 if let Some(t) = tex {
                     let k = self.config.access.cursor_size.clamp(1.0, 4.0) as f64;
                     let loc = Point::<f64, Logical>::from((pos.x - hx as f64 * k, pos.y - hy as f64 * k));
@@ -1373,6 +1373,39 @@ impl Glove {
                 }
             }
         }
+    }
+}
+
+/// The drawing for a cursor an app asks for by name (the one-way resizes show the two-way
+/// arrow, as the edges of the windows).
+fn cursor_shape(icon: smithay::input::pointer::CursorIcon) -> glove_paint::cursors::Shape {
+    use glove_paint::cursors::Shape as S;
+    use smithay::input::pointer::CursorIcon as C;
+    match icon {
+        C::Pointer => S::Hand,
+        C::Text => S::Text,
+        C::VerticalText => S::VerticalText,
+        C::Crosshair => S::Crosshair,
+        C::Cell => S::Cell,
+        C::Grab => S::OpenHand,
+        C::Grabbing => S::Grabbing,
+        C::Move | C::AllScroll => S::Move,
+        C::NotAllowed | C::NoDrop => S::NotAllowed,
+        C::Copy => S::Copy,
+        C::Alias => S::Alias,
+        C::ContextMenu => S::ContextMenu,
+        C::Help => S::Help,
+        C::ZoomIn => S::ZoomIn,
+        C::ZoomOut => S::ZoomOut,
+        C::Progress => S::Progress,
+        C::Wait => S::Wait,
+        C::ColResize => S::ColResize,
+        C::RowResize => S::RowResize,
+        C::EResize | C::WResize | C::EwResize => S::ResizeEw,
+        C::NResize | C::SResize | C::NsResize => S::ResizeNs,
+        C::NwResize | C::SeResize | C::NwseResize => S::ResizeNwse,
+        C::NeResize | C::SwResize | C::NeswResize => S::ResizeNesw,
+        _ => S::Arrow,
     }
 }
 

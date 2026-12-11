@@ -160,7 +160,14 @@ impl Editor {
         let area = Rect::new(0.0, y, right_edge, h);
         let hit = ui.hit(area);
         // A posição só importa ao pegar ou arrastar (ler à toa faz todo movimento redesenhar).
-        let (px, py) = if hit.pressed || self.ruler_drag.is_some() { ui.pointer() } else { (-1e9, -1e9) };
+        let (px, py) = if hit.pressed || hit.hover || self.ruler_drag.is_some() { ui.pointer() } else { (-1e9, -1e9) };
+        // Sobre um marcador (e arrastando um): a seta de puxar para os lados; uma tabulação
+        // puxada para fora da régua, que some ao soltar: o sinal de proibido.
+        if let Some(d) = self.ruler_drag {
+            ui.set_cursor(if d.away { glove_ui::Cursor::NotAllowed } else { glove_ui::Cursor::ResizeEw });
+        } else if hit.hover && [sx(first), sx(left), sx(right)].into_iter().chain(ps.tabs.iter().map(|t| sx(*t))).any(|x| (px - x).abs() <= 6.0) {
+            ui.set_cursor(glove_ui::Cursor::ResizeEw);
+        }
         if hit.pressed {
             let near = |x: f32| (px - x).abs() <= 6.0;
             let top_half = py < y + h / 2.0;

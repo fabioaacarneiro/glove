@@ -1530,16 +1530,39 @@ impl DocView {
         let hit = ui.hit(inner);
         let resp = enabled.then_some(hit);
         // Borda entre colunas de uma tabela: arrastar muda as larguras.
+        let col_at = |this: &Self, sx: f32, sy: f32| {
+            let (x, y) = to_doc(sx, sy, this.scroll);
+            this.tables.iter().find_map(|t| {
+                let ri = t.rows.iter().position(|(top, h, _)| y >= *top && y < top + h)?;
+                let rx = x - this.col_x - t.row_dx.get(ri).copied().unwrap_or(0.0);
+                let k = (1..t.bounds.len() - 1).find(|&k| (t.bounds[k] - rx).abs() <= 3.0 / z)?;
+                Some((t.id, k))
+            })
+        };
+        // O canto da imagem selecionada (puxar muda o tamanho).
+        let on_img_corner = |this: &Self, doc: &Doc, sx: f32, sy: f32| {
+            let (x, y) = to_doc(sx, sy, this.scroll);
+            doc.selected_image().and_then(|(at, _)| this.image_rect(doc, at).map(|r| (at, r))).filter(|(_, (rx, ry, rw, rh))| (x - (rx + rw)).abs() <= 6.0 / z && (y - (ry + rh)).abs() <= 6.0 / z)
+        };
+        // O cursor: texto sobre a página; a seta de redimensionar na borda de uma coluna e
+        // no canto da imagem (também enquanto arrasta).
+        if let Some(resp) = resp {
+            if resp.hover || self.col_drag.is_some() || self.img_drag.is_some() {
+                let pt = ui.pointer();
+                let c = if self.img_drag.is_some() || (self.col_drag.is_none() && on_img_corner(self, doc, pt.0, pt.1).is_some()) {
+                    glove_ui::Cursor::ResizeNwse
+                } else if self.col_drag.is_some() || col_at(self, pt.0, pt.1).is_some() {
+                    glove_ui::Cursor::ColResize
+                } else {
+                    glove_ui::Cursor::Text
+                };
+                ui.set_cursor(c);
+            }
+        }
         if let Some(resp) = resp {
             if resp.pressed {
                 let pt = ui.pointer();
-                let (x, y) = to_doc(pt.0, pt.1, self.scroll);
-                self.col_drag = self.tables.iter().find_map(|t| {
-                    let ri = t.rows.iter().position(|(top, h, _)| y >= *top && y < top + h)?;
-                    let rx = x - self.col_x - t.row_dx.get(ri).copied().unwrap_or(0.0);
-                    let k = (1..t.bounds.len() - 1).find(|&k| (t.bounds[k] - rx).abs() <= 3.0 / z)?;
-                    Some((t.id, k))
-                });
+                self.col_drag = col_at(self, pt.0, pt.1);
             }
         }
         if let Some((id, k)) = self.col_drag {
@@ -1566,14 +1589,8 @@ impl DocView {
         if let Some(resp) = resp.filter(|_| self.col_drag.is_none()) {
             if resp.pressed {
                 let pt = ui.pointer();
-                let (x, y) = to_doc(pt.0, pt.1, self.scroll);
-                if let Some((at, img)) = doc.selected_image() {
-                    if let Some((rx, ry, rw, rh)) = self.image_rect(doc, at) {
-                        if (x - (rx + rw)).abs() <= 6.0 / z && (y - (ry + rh)).abs() <= 6.0 / z {
-                            let _ = img;
-                            self.img_drag = Some((at, rw, rh));
-                        }
-                    }
+                if let Some((at, (_, _, rw, rh))) = on_img_corner(self, doc, pt.0, pt.1) {
+                    self.img_drag = Some((at, rw, rh));
                 }
             }
         }

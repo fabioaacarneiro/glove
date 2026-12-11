@@ -403,7 +403,7 @@ impl Atualizacao {
                     ui.small(&self.fase);
                 });
             } else {
-                ui.progress(Some(self.progress), ui.available_width().min(360.0));
+                ui.progress(Some(self.progress), ui.available_width());
                 let t = format!("{:.0}%  {}", self.progress * 100.0, self.fase);
                 ui.small(&t);
             }

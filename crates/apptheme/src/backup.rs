@@ -47,9 +47,9 @@ impl GSettings for SystemGSettings {
 }
 
 /// The GSettings keys Glove changes.
-pub const GSETTINGS_KEYS: [&str; 3] = ["gtk-theme", "color-scheme", "accent-color"];
+pub const GSETTINGS_KEYS: [&str; 4] = ["gtk-theme", "color-scheme", "accent-color", "cursor-theme"];
 /// The settings.ini keys (GTK 3) Glove changes.
-pub const INI_KEYS: [&str; 2] = ["gtk-theme-name", "gtk-application-prefer-dark-theme"];
+pub const INI_KEYS: [&str; 3] = ["gtk-theme-name", "gtk-application-prefer-dark-theme", "gtk-cursor-theme-name"];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Backup {
@@ -106,7 +106,27 @@ pub fn collect(home: &Path, gs: &dyn GSettings) -> Backup {
 /// on and off many times keeps the first one). True when it was written now.
 pub fn save(home: &Path, gs: &dyn GSettings) -> std::io::Result<bool> {
     let p = backup_path(home);
-    if p.exists() {
+    if let Ok(text) = std::fs::read_to_string(&p) {
+        // A backup of an older Glove: the keys added since then are kept now (as they are
+        // still the user's own until Glove sets them).
+        let mut b: Backup = toml::from_str(&text).map_err(std::io::Error::other)?;
+        let now = collect(home, gs);
+        let mut changed = false;
+        for (k, v) in now.gsettings {
+            if !b.gsettings.contains_key(&k) && k == "cursor-theme" {
+                b.gsettings.insert(k, v);
+                changed = true;
+            }
+        }
+        for (k, v) in now.settings_ini {
+            if !b.settings_ini.contains_key(&k) && k == "gtk-cursor-theme-name" {
+                b.settings_ini.insert(k, v);
+                changed = true;
+            }
+        }
+        if changed {
+            write(&p, &toml::to_string(&b).map_err(std::io::Error::other)?)?;
+        }
         return Ok(false);
     }
     let b = collect(home, gs);

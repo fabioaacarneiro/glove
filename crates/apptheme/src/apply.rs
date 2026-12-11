@@ -28,6 +28,7 @@ pub fn gsettings_look(gs: &dyn GSettings, v: Variant) {
     gs.set("color-scheme", if t.dark { "'prefer-dark'" } else { "'prefer-light'" });
     gs.set("accent-color", &format!("'{}'", accent_name(rgb8(t.accent))));
     gs.set("gtk-theme", &format!("'{}'", theme_name(v)));
+    gs.set("cursor-theme", &format!("'{}'", crate::cursors::THEME));
 }
 
 /// Writes theme files under `home`.
@@ -99,6 +100,7 @@ fn set_settings_ini(home: &Path, v: Variant) -> std::io::Result<()> {
     let mut t = std::fs::read_to_string(&p).unwrap_or_default();
     t = ini::set(&t, "Settings", "gtk-theme-name", Some(&theme_name(v)));
     t = ini::set(&t, "Settings", "gtk-application-prefer-dark-theme", Some(if theme(v, "blue").dark { "true" } else { "false" }));
+    t = ini::set(&t, "Settings", "gtk-cursor-theme-name", Some(crate::cursors::THEME));
     backup::write(&p, &t)
 }
 
@@ -123,6 +125,7 @@ pub fn apply(home: &Path, gs: &dyn GSettings, c: &Choice) -> std::io::Result<()>
     }
     backup::save(home, gs)?;
     write_themes(home, &c.highlight)?;
+    crate::cursors::write_theme(home)?;
     set_settings_ini(home, c.variant)?;
     set_kvantum(home, c.variant)?;
     set_kde_colors(home, c)?;

@@ -2132,9 +2132,13 @@ impl Files {
         // square on its ends.
         if self.view == View::Icons && w > 360.0 {
             let (sw, sx) = (96.0, w - 96.0 - 30.0);
-            let ink = ui.c.remap_ink(rgba(90, 90, 96, 255));
+            // Light on the dark themes, gray on the light ones (the color as it is: no
+            // second remapping, which made it black on dark).
+            let ink = if ui.theme.dark { rgba(222, 222, 228, 255) } else { rgba(90, 90, 96, 255) };
+            let remap = std::mem::replace(&mut ui.c.dark_remap, false);
             ui.c.stroke(rrect(sx - 10.0, y + BOTTOM_H / 2.0 - 3.0, 6.0, 6.0, 1.0), &solid(ink), 1.0);
             ui.c.stroke(rrect(sx + sw + 3.0, y + BOTTOM_H / 2.0 - 5.0, 10.0, 10.0, 1.5), &solid(ink), 1.0);
+            ui.c.dark_remap = remap;
             let mut v = self.cfg.icon_size as f32;
             let mut changed = false;
             // An id of its own: the items above it change in number with the zoom, and the
@@ -2766,7 +2770,21 @@ impl Files {
         let bottom = cells.iter().map(|c| c.1 + 1.0).fold(0.0f32, f32::max);
         let content = bottom * ch + 16.0;
         // A pinch on the touchpad zooms the icons (saved once the fingers leave).
-        let pinch = ui.pinch_in(area);
+        let mut pinch = ui.pinch_in(area);
+        // Ctrl with the wheel: a step of the zoom per click of the wheel (up = bigger); with
+        // two fingers on the touchpad, smoothly.
+        if let Some((px, steps)) = ui.take_ctrl_scroll_in(area) {
+            if steps != 0.0 {
+                let dir = if steps < 0.0 { 1 } else { -1 };
+                let mut ns = self.cfg.icon_size;
+                for _ in 0..(steps.abs().round().max(1.0) as u32) {
+                    ns = zoom_step(ns, dir);
+                }
+                pinch = ns as f32 / self.cfg.icon_size as f32;
+            } else {
+                pinch = (1.0 - px * 0.004).clamp(0.7, 1.4);
+            }
+        }
         if pinch != 1.0 {
             let ns = (self.cfg.icon_size as f32 * pinch).round().clamp(ICON_MIN as f32, ICON_MAX as f32) as u32;
             if ns != self.cfg.icon_size {

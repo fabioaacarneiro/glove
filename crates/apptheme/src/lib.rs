@@ -4,6 +4,7 @@
 
 pub mod apply;
 pub mod backup;
+pub mod cursors;
 pub mod gtk;
 pub mod images;
 pub mod ini;

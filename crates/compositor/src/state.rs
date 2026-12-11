@@ -113,8 +113,8 @@ pub struct Glove {
     /// A seta padrão, desenhada na escala atual.
     pub cursor_tex: Option<crate::shell::Tex>,
     /// Mãozinha (links) e a barra de texto, pedidas pelos apps (cursor-shape).
-    pub hand_tex: Option<crate::shell::Tex>,
-    pub ibeam_tex: Option<crate::shell::Tex>,
+    /// The other cursors the apps ask for by name (hand, text, resize, copy…).
+    pub named_cursors: std::collections::HashMap<glove_paint::cursors::Shape, crate::shell::Tex>,
     pub _cursor_shape: smithay::wayland::cursor_shape::CursorShapeManagerState,
     pub cursor_tex_scale: f64,
     /// Setas de redimensionar: ↔, ↕, ⤡ e ⤢ (na mesma escala da seta).
@@ -340,8 +340,7 @@ impl Glove {
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             dnd_icon: None,
             cursor_tex: None,
-            hand_tex: None,
-            ibeam_tex: None,
+            named_cursors: Default::default(),
             _cursor_shape: cursor_shape,
             cursor_tex_scale: 0.0,
             resize_cursors: Default::default(),
@@ -598,24 +597,16 @@ impl Glove {
         let k = self.config.access.cursor_size.clamp(1.0, 4.0) as f64;
         let key = self.scale() * k;
         if self.cursor_tex.is_none() || self.cursor_tex_scale != key {
-            self.cursor_tex = glove_paint::chrome::cursor_arrow(key as f32).map(|c| {
-                let mut t = crate::shell::to_tex(c);
-                t.size = t.size.to_f64().upscale(k).to_i32_round();
-                t
-            });
+            use glove_paint::cursors::{draw, Shape};
             let up = |c: glove_paint::draw::Canvas| {
                 let mut t = crate::shell::to_tex(c);
                 t.size = t.size.to_f64().upscale(k).to_i32_round();
                 t
             };
-            self.hand_tex = glove_paint::chrome::cursor_hand(key as f32).map(up);
-            self.ibeam_tex = glove_paint::chrome::cursor_ibeam(key as f32).map(up);
-            for (i, angle) in [0.0, 90.0, 45.0, -45.0].into_iter().enumerate() {
-                self.resize_cursors[i] = glove_paint::chrome::cursor_resize(angle, key as f32).map(|c| {
-                    let mut t = crate::shell::to_tex(c);
-                    t.size = t.size.to_f64().upscale(k).to_i32_round();
-                    t
-                });
+            self.cursor_tex = draw(Shape::Arrow, key as f32).map(up);
+            self.named_cursors = Shape::ALL.into_iter().filter(|s| *s != Shape::Arrow).filter_map(|s| draw(s, key as f32).map(|c| (s, up(c)))).collect();
+            for (i, s) in [Shape::ResizeEw, Shape::ResizeNs, Shape::ResizeNwse, Shape::ResizeNesw].into_iter().enumerate() {
+                self.resize_cursors[i] = draw(s, key as f32).map(up);
             }
             self.cursor_tex_scale = key;
         }
@@ -803,6 +794,13 @@ impl Glove {
         let plugin = glove_apptheme::kvantum::plugin_present(&glove_apptheme::kvantum::plugin_dirs(std::env::var_os("QT_PLUGIN_PATH").as_deref()));
         if let Some(style) = glove_apptheme::kvantum::style_override(std::env::var_os("QT_STYLE_OVERRIDE").as_deref(), self.config.appearance.app_theming && !self.greeter, plugin) {
             cmd.env("QT_STYLE_OVERRIDE", style);
+        }
+        // The cursors of Glove in the apps that draw their own (X11, Qt, GTK on XWayland),
+        // with the option on; a theme the user set in the environment stays.
+        if self.config.appearance.app_theming && !self.greeter && std::env::var_os("XCURSOR_THEME").is_none() {
+            cmd.env("XCURSOR_THEME", glove_apptheme::cursors::THEME);
+            let size = (24.0 * self.config.access.cursor_size.clamp(1.0, 4.0)).round() as u32;
+            cmd.env("XCURSOR_SIZE", size.to_string());
         }
         // The login app: the wallpaper behind is drawn here, on every monitor.
         if self.greeter {
