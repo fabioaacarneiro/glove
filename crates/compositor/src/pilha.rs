@@ -22,6 +22,28 @@ use crate::lock::LockKey;
 use crate::shell::{to_tex, MenuAction, MenuNode, Tex};
 use crate::state::Glove;
 
+/// A piece of the fan in this frame (see `chrome::FanPiece`): its texture in `piece_tex`.
+pub struct FanSlot {
+    pub id: (String, u32),
+    pub at: (f32, f32),
+    pub pivot: (f32, f32),
+    pub deg: f32,
+    pub alpha: f32,
+}
+
+thread_local! {
+    /// The textures of the fan's pieces while the stack is closed: opening it again sends
+    /// nothing new to the GPU.
+    static KEPT: std::cell::RefCell<HashMap<(String, u32), Tex>> = Default::default();
+}
+
+impl Drop for Pilha {
+    fn drop(&mut self) {
+        let t = std::mem::take(&mut self.piece_tex);
+        KEPT.with(|k| *k.borrow_mut() = t);
+    }
+}
+
 /// Lado da miniatura das imagens (em pixels da imagem).
 const THUMB: u32 = 160;
 /// Quantos itens a pilha lê da pasta (os mais novos).
@@ -47,6 +69,10 @@ pub struct Pilha {
     pub size: (i32, i32),
     arrow_x: f32,
     pub tex: Option<Tex>,
+    /// Fan: the pieces of the frame (turned on the GPU, see `render::pilha_elements`) and
+    /// the textures of their pictures, kept between frames.
+    pub pieces: Vec<FanSlot>,
+    pub piece_tex: HashMap<(String, u32), Tex>,
     key: u64,
     /// Quando a pasta mudou pela última vez (para ver itens novos ou apagados).
     dir_mtime: Option<SystemTime>,
@@ -193,6 +219,8 @@ impl Glove {
             size: (0, 0),
             arrow_x: 0.0,
             tex: None,
+            pieces: Vec::new(),
+            piece_tex: KEPT.take(),
             key: 0,
             dir_mtime: None,
             checked: agora,
@@ -529,13 +557,36 @@ impl Glove {
             path.hash(&mut h);
         }
         let key = h.finish();
-        if p.tex.is_none() || p.key != key {
+        if (p.tex.is_none() && p.pieces.is_empty()) || p.key != key {
             let title = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr!("Downloads").to_string());
             let entry = |(path, name, dir): &(PathBuf, String, bool)| StackEntry { icon: icons::file_icon(path, *dir), name: name.clone(), thumb: p.thumbs.get(path), page: p.pages.contains(path) };
             p.tex = if p.fan {
+                // Only the list of pieces (their pictures are made once): the GPU turns them.
                 let entries: Vec<StackEntry> = p.items.iter().map(entry).collect();
-                chrome::stack_fan(&self.fonts, &entries, p.slots, p.bend, p.off, t, p.hover, sc).map(to_tex)
+                let pieces = chrome::fan_pieces(&self.fonts, &entries, p.slots, p.bend, p.off, t, p.hover, sc);
+                let scb = sc.to_bits();
+                let mut used = std::collections::HashSet::new();
+                p.pieces = pieces
+                    .into_iter()
+                    .map(|fp| {
+                        let id = (fp.key, scb);
+                        if !p.piece_tex.contains_key(&id) {
+                            if let Some(mut c) = glove_paint::draw::Canvas::new(fp.pic.width() as f32, fp.pic.height() as f32, 1.0) {
+                                c.pm = (*fp.pic).clone();
+                                p.piece_tex.insert(id.clone(), to_tex(c));
+                            }
+                        }
+                        used.insert(id.clone());
+                        FanSlot { id, at: fp.at, pivot: fp.pivot, deg: fp.deg, alpha: fp.alpha }
+                    })
+                    .collect();
+                // The pictures no longer shown go after a while (a folder with many items).
+                if p.piece_tex.len() > 160 {
+                    p.piece_tex.retain(|k, _| used.contains(k));
+                }
+                None
             } else {
+                p.pieces.clear();
                 let entries: Vec<StackEntry> = p.shown.iter().filter_map(|&i| p.items.get(i)).map(entry).collect();
                 let st = StackGridState { title: &title, total: p.items.len(), query: &p.query, scroll: p.scroll, hover: p.hover, arrow_x: p.arrow_x, dark };
                 chrome::stack_grid(&self.fonts, &st, &entries, sc).map(to_tex)

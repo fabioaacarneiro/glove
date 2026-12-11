@@ -94,7 +94,66 @@ pub struct EffectCache {
     /// Program that turns and grows a tile of All Apps in edit mode; `Some(None)` = it did
     /// not compile.
     jiggle: Option<Option<GlesTexProgram>>,
+    /// Program that turns the pieces of the Downloads fan; `Some(None)` = it did not compile.
+    fan: Option<Option<GlesTexProgram>>,
 }
+
+/// A piece of the Downloads fan: the texture (`tex` pixels) turned by `angle` (radians,
+/// clockwise) around `pivot_tex` and drawn with that point at `pivot` inside the element
+/// (`size` pixels, the box of the turned piece). The texture has a transparent margin, so
+/// the edges come out smooth.
+const FAN_SHADER: &str = r#"#version 100
+
+//_DEFINES_
+
+#if defined(EXTERNAL)
+#extension GL_OES_EGL_image_external : require
+#endif
+
+precision highp float;
+#if defined(EXTERNAL)
+uniform samplerExternalOES tex;
+#else
+uniform sampler2D tex;
+#endif
+
+uniform float alpha;
+varying vec2 v_coords;
+
+#if defined(DEBUG_FLAGS)
+uniform float tint;
+#endif
+
+uniform vec2 size;
+uniform vec2 pivot;
+uniform vec2 tex_size;
+uniform vec2 pivot_tex;
+uniform float angle;
+uniform float zoom;
+
+void main() {
+    vec2 p = v_coords * size - pivot;
+    float c = cos(angle);
+    float s = sin(angle);
+    vec2 q = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / zoom + pivot_tex;
+    vec2 uv = q / tex_size;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        gl_FragColor = vec4(0.0);
+        return;
+    }
+    vec4 color = texture2D(tex, uv);
+#if defined(NO_ALPHA)
+    color = vec4(color.rgb, 1.0) * alpha;
+#else
+    color = color * alpha;
+#endif
+#if defined(DEBUG_FLAGS)
+    if (tint == 1.0)
+        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
+#endif
+    gl_FragColor = color;
+}
+"#;
 
 /// A tile of All Apps in edit mode: the texture turned by `angle` (radians) and grown by
 /// `zoom` around `center`; `size` is the size drawn, all in pixels. The texture has a
@@ -403,7 +462,6 @@ impl Glove {
             }
         }
         // A pilha de Downloads aberta pelo Dock deste monitor (por baixo dos menus).
-        let pilha = self.pilha_tex_pos().filter(|(p, t)| Rectangle::<i32, Logical>::new(*p, ((t.px.0 as f64 / sc) as i32, (t.px.1 as f64 / sc) as i32).into()).overlaps(area));
         // Menus (de contexto, do Dock) abertos neste monitor, por cima das janelas.
         if let Some(m) = &self.chrome.menu {
             for lv in m.levels.iter().rev() {
@@ -413,9 +471,7 @@ impl Glove {
                 }
             }
         }
-        if let Some((p, t)) = pilha {
-            out.extend(mem(renderer, p - origin, t, sc));
-        }
+        self.pilha_elements(renderer, sc, origin, Some(area), &mut out);
         if cursor {
             self.region_elements_at(sc, origin, (area.size.w, area.size.h), &mut out);
         }
@@ -881,9 +937,7 @@ impl Glove {
             }
         }
         // A pilha de Downloads, acima do Dock (e embaixo do menu de um item dela).
-        if let Some((p, t)) = self.pilha_tex_pos() {
-            out.extend(mem(renderer, p, t, sc));
-        }
+        self.pilha_elements(renderer, sc, Point::from((0, 0)), None, &mut out);
         if let Some(fq) = &self.force_quit {
             if let Some(t) = &fq.tex {
                 let m = glove_paint::chrome::FQ_SHADOW as i32;
@@ -1253,6 +1307,94 @@ impl Glove {
     }
 
     /// All Apps in edit mode: each tile turned by the GPU (see `grade_build_jiggle`).
+    /// The Downloads stack on a screen that starts at `origin` (logical): the grid's
+    /// picture, or the fan's pieces, each turned on the GPU (only the small pictures of the
+    /// labels and icons go to the GPU, once; each frame only moves and turns them). `area`
+    /// (the screen, logical) leaves out what is not on it.
+    fn pilha_elements(&self, renderer: &mut GlesRenderer, sc: f64, origin: Point<i32, Logical>, area: Option<Rectangle<i32, Logical>>, out: &mut Vec<GloveElement>) {
+        let Some(p) = self.pilha.as_ref() else { return };
+        if let Some((at, t)) = self.pilha_tex_pos() {
+            let r = Rectangle::<i32, Logical>::new(at, ((t.px.0 as f64 / sc) as i32, (t.px.1 as f64 / sc) as i32).into());
+            if area.is_none_or(|a| r.overlaps(a)) {
+                out.extend(mem(renderer, at - origin, t, sc));
+            }
+            return;
+        }
+        if p.pieces.is_empty() {
+            return;
+        }
+        let program = {
+            let mut cache = self.effects.borrow_mut();
+            cache
+                .fan
+                .get_or_insert_with(|| {
+                    let names = [
+                        UniformName::new("size", UniformType::_2f),
+                        UniformName::new("pivot", UniformType::_2f),
+                        UniformName::new("tex_size", UniformType::_2f),
+                        UniformName::new("pivot_tex", UniformType::_2f),
+                        UniformName::new("angle", UniformType::_1f),
+                        UniformName::new("zoom", UniformType::_1f),
+                    ];
+                    renderer.compile_custom_texture_shader(FAN_SHADER, &names).map_err(|e| tracing::warn!("leque da pilha não compilou: {e:?}")).ok()
+                })
+                .clone()
+        };
+        let m = glove_paint::chrome::STACK_SHADOW as f64;
+        // The fan's corner (with the shadow margin) on this screen, in pixels.
+        let base = ((p.origin.x - origin.x) as f64 - m, (p.origin.y - origin.y) as f64 - m);
+        let screen = area.map(|a| (a.size.w as f64 * sc, a.size.h as f64 * sc));
+        // Top piece first (the first in the list is drawn on top).
+        for slot in p.pieces.iter().rev() {
+            let Some(tex) = p.piece_tex.get(&slot.id) else { continue };
+            let k = f32::from_bits(slot.id.1) as f64;
+            let zoom = sc / k;
+            let (tw, th) = (tex.px.0 as f64, tex.px.1 as f64);
+            let at = ((base.0 + slot.at.0 as f64) * sc, (base.1 + slot.at.1 as f64) * sc);
+            let piv = ((base.0 + slot.pivot.0 as f64) * sc, (base.1 + slot.pivot.1 as f64) * sc);
+            let a = (slot.deg as f64).to_radians();
+            let (c, s) = (a.cos(), a.sin());
+            // The box of the turned piece, in whole pixels (one more around, for the smooth edge).
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for (cx, cy) in [(0.0, 0.0), (tw, 0.0), (0.0, th), (tw, th)] {
+                let (dx, dy) = (at.0 + cx * zoom - piv.0, at.1 + cy * zoom - piv.1);
+                let (x, y) = (piv.0 + c * dx - s * dy, piv.1 + s * dx + c * dy);
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+            let (x0, y0) = (x0.floor() - 1.0, y0.floor() - 1.0);
+            let (x1, y1) = (x1.ceil() + 1.0, y1.ceil() + 1.0);
+            if screen.is_some_and(|(w, h)| x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h) {
+                continue;
+            }
+            let Some(buf) = tex.upload(renderer) else { continue };
+            let src = Rectangle::from_size((tw, th).into());
+            let lw = ((x1 - x0) / sc).ceil().max(1.0) as i32;
+            let lh = ((y1 - y0) / sc).ceil().max(1.0) as i32;
+            // The size the element takes on the screen (as smithay rounds it).
+            let pw = (x0 + lw as f64 * sc).round() - x0;
+            let ph = (y0 + lh as f64 * sc).round() - y0;
+            let el = TextureRenderElement::from_texture_buffer((x0, y0), &buf, Some(slot.alpha), Some(src), Some((lw, lh).into()), Kind::Unspecified);
+            match &program {
+                Some(prog) => {
+                    let uniforms = vec![
+                        Uniform::new("size", [pw as f32, ph as f32]),
+                        Uniform::new("pivot", [(piv.0 - x0) as f32, (piv.1 - y0) as f32]),
+                        Uniform::new("tex_size", [tw as f32, th as f32]),
+                        Uniform::new("pivot_tex", [((piv.0 - at.0) / zoom) as f32, ((piv.1 - at.1) / zoom) as f32]),
+                        Uniform::new("angle", a as f32),
+                        Uniform::new("zoom", zoom as f32),
+                    ];
+                    out.push(GloveElement::Shader(TextureShaderElement::new(el, prog.clone(), uniforms)));
+                }
+                // Without the program: the pieces straight, in their places.
+                None => out.extend(mem_part(renderer, ((at.0 / sc) as f32, (at.1 / sc) as f32), tex, sc, slot.alpha, None, ((tw / k) as f32, (th / k) as f32))),
+            }
+        }
+    }
+
     fn jiggle_elements(&self, renderer: &mut GlesRenderer, sc: f64, alpha: f32, out: &mut Vec<GloveElement>) {
         let program = {
             let mut cache = self.effects.borrow_mut();
