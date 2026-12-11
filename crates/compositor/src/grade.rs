@@ -1082,6 +1082,11 @@ impl Glove {
                 if self.grade.folder == Some(id) && !self.grade.closing {
                     self.grade_close_folder();
                 } else {
+                    // In edit mode: first the jiggle ends, then the folder opens (the open
+                    // folder then goes on the GPU, not redrawn on the CPU each frame).
+                    if self.grade.edit {
+                        self.grade_exit_edit();
+                    }
                     self.grade_open_folder(id);
                 }
             }
