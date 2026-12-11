@@ -68,11 +68,9 @@ impl SelectionHandler for Glove {
         }
         match source {
             Some(s) => self.clip_from_wayland(s.mime_types()),
-            None => {
-                if let Some(xwm) = self.xwm.as_mut() {
-                    let _ = xwm.new_selection(smithay::wayland::selection::SelectionTarget::Clipboard, None);
-                }
-            }
+            // The offer went away (the window that copied closed, or the app took it
+            // back): Glove keeps what was copied, as when the app quits.
+            None => self.clip_source_gone(),
         }
     }
 

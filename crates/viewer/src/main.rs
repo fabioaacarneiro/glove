@@ -257,6 +257,17 @@ pub fn parse_pdfinfo(t: &str) -> (usize, (f32, f32)) {
     (pages, size)
 }
 
+/// Where the picture of a copy with drawings goes: a folder of its own that outlives the
+/// Viewer (an app that pastes the file after the window closed still finds it), with only
+/// the latest copy in it. Named after the image, so a chat shows a sensible name.
+fn copy_path(stem: &str) -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("glove/viewer-copies");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(format!("{stem}.png"))
+}
+
 fn cache_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))).unwrap_or_else(std::env::temp_dir);
     base.join("glove/viewer").join(std::process::id().to_string())
@@ -352,7 +363,6 @@ struct Viewer {
     reduced: bool,
     /// Pediram para fechar com desenhos não salvos: pergunta.
     ask_close: bool,
-    copies: u32,
 }
 
 /// Itens do menu de contexto: (ação, nome); ação vazia = divisória.
@@ -405,7 +415,6 @@ impl Viewer {
             image_dirty: false,
             reduced: false,
             ask_close: false,
-            copies: 0,
         };
         if let Some(p) = path {
             v.load(p);
@@ -766,10 +775,8 @@ impl Viewer {
             "copy" if self.unsaved() => {
                 // Com desenhos ainda não salvos: copia a imagem como está na tela.
                 if let Some(pm) = self.drawn() {
-                    let dir = cache_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    self.copies += 1;
-                    let tmp = dir.join(format!("copia-{}.png", self.copies));
+                    let name = self.current_file().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "Imagem".into());
+                    let tmp = copy_path(&name);
                     if pm.save_png(&tmp).is_ok() {
                         ui.copy_files(&[tmp], false);
                         self.note = Some((tr!("Imagem copiada com os desenhos.").into(), std::time::Instant::now()));

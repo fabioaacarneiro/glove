@@ -101,6 +101,9 @@ fn pipe() -> Option<(OwnedFd, OwnedFd)> {
 /// ends, up to the limits. Only the types that ended whole are kept.
 fn read_all(pipes: Vec<(String, OwnedFd)>) -> Vec<(String, Vec<u8>)> {
     let deadline = Instant::now() + READ_TIME;
+    // The order the app offered them in (its preferred type first) is kept: an app that
+    // pastes the first type it knows gets the same as from the app that copied.
+    let order: Vec<String> = pipes.iter().map(|(m, _)| m.clone()).collect();
     let mut open: Vec<(String, OwnedFd, Vec<u8>)> = pipes.into_iter().map(|(m, f)| (m, f, Vec::new())).collect();
     let mut done = Vec::new();
     let mut total = 0usize;
@@ -144,6 +147,7 @@ fn read_all(pipes: Vec<(String, OwnedFd)>) -> Vec<(String, Vec<u8>)> {
             }
         }
     }
+    done.sort_by_key(|(m, _)| order.iter().position(|o| o == m));
     done
 }
 
@@ -277,6 +281,27 @@ impl Glove {
         }
         self.clip.owner_client = None;
         self.clip_owner_gone();
+    }
+
+    /// The Wayland app's offer was withdrawn with no new one (its window or its data
+    /// source went, the app may still run): Glove takes over with what it read, as when
+    /// the app quits (after the handler returns: smithay sets the empty selection then).
+    /// A copy marked secret is let go (a password manager clearing it stays cleared).
+    pub fn clip_source_gone(&mut self) {
+        let generation = self.clip.generation;
+        self.loop_handle.insert_idle(move |data| {
+            let st = &mut data.state;
+            if st.clip.generation != generation {
+                return;
+            }
+            let secret = st.clip.pending.is_some_and(|id| st.clip.history.iter().any(|e| e.id == id && e.secret));
+            if st.clip.owner_client.is_some() && !secret {
+                st.clip.owner_client = None;
+                st.clip_owner_gone();
+            } else if let Some(xwm) = st.xwm.as_mut() {
+                let _ = xwm.new_selection(SelectionTarget::Clipboard, None);
+            }
+        });
     }
 
     /// The X11 app that owned the clipboard let it go (it closed).
@@ -505,6 +530,25 @@ impl Glove {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_keeps_the_offered_order() {
+        // The second type ends first; the kept order is still the app's.
+        let (r1, w1) = pipe().unwrap();
+        let (r2, w2) = pipe().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut f2 = std::fs::File::from(w2);
+            std::io::Write::write_all(&mut f2, b"png").unwrap();
+            drop(f2);
+            std::thread::sleep(Duration::from_millis(50));
+            let mut f1 = std::fs::File::from(w1);
+            std::io::Write::write_all(&mut f1, b"file:///a.png").unwrap();
+        });
+        let got = read_all(vec![("text/uri-list".into(), r1), ("image/png".into(), r2)]);
+        t.join().unwrap();
+        let types: Vec<&str> = got.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(types, ["text/uri-list", "image/png"]);
+    }
 
     #[test]
     fn nomes_no_menu() {
