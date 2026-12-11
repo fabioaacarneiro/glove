@@ -829,6 +829,10 @@ fn display_check(data: &mut CalloopData) {
         }
     }
     data.state.display_checked = true;
+    // The splash still shows: the wallpapers for the monitors as they are now.
+    if data.state.startup_covering() {
+        data.state.prefetch_wallpapers();
+    }
     data.state.dirty = true;
 }
 

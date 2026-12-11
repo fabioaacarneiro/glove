@@ -332,6 +332,20 @@ impl Glove {
 
     /// Prepara o papel de parede de cada tela (chamado a cada quadro; só refaz o
     /// que mudou).
+    /// Has the wallpapers of the desk and of each monitor opened and put on their screens
+    /// on a thread of its own (see `wallpaper::prefetch`): at the session start and when the
+    /// monitors change while the splash shows.
+    pub fn prefetch_wallpapers(&self) {
+        let fit = Fit::from_id(&self.config.wallpaper_fit);
+        let panorama = self.config.wallpaper_mode == "panorama";
+        let (w, h) = self.output_size();
+        let mut jobs = vec![wallpaper::Placement { style: self.config.wallpaper.clone(), w: w as f32, h: h as f32, scale: self.scale() as f32, fit: Fit::Fill, span: None }];
+        for s in self.papel_screens().iter().filter(|_| !panorama && !self.greeter) {
+            jobs.push(wallpaper::Placement { style: self.config.wallpaper_for(&s.name).to_string(), w: s.rect.2 as f32, h: s.rect.3 as f32, scale: s.scale as f32, fit, span: None });
+        }
+        wallpaper::prefetch(&self.theme, &jobs);
+    }
+
     pub fn prepare_wallpapers(&mut self) {
         let screens = self.papel_screens();
         let Some(first) = screens.first().cloned() else { return };
@@ -342,7 +356,8 @@ impl Glove {
         // A área que o panorama cobre: o retângulo de todos os monitores juntos.
         let bb = screens.iter().fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, s| (b.0.min(s.rect.0), b.1.min(s.rect.1), b.2.max(s.rect.0 + s.rect.2), b.3.max(s.rect.1 + s.rect.3)));
         let (bw, bh) = ((bb.2 - bb.0).max(1), (bb.3 - bb.1).max(1));
-        let ffmpeg = *FFMPEG.get_or_init(wallpaper::has_ffmpeg);
+        // Asked (a process run) only when a wallpaper is a video: not at every start.
+        let ffmpeg = || *FFMPEG.get_or_init(wallpaper::has_ffmpeg);
         let anim_cfg = self.config.wallpaper_anim.clone();
         // The theme's colors (not `theme_gen`, which also goes up with things that do not
         // change a wallpaper: see the static one in `prepare_chrome`).
@@ -361,7 +376,7 @@ impl Glove {
                 None => self.config.wallpaper_for(&s.name).to_string(),
             };
             let span = panorama.then(|| Span { total_w: bw as f32, total_h: bh as f32, x: (s.rect.0 - bb.0) as f32, y: (s.rect.1 - bb.1) as f32 });
-            let anim = (ffmpeg && wallpaper::is_animated(&style)).then(|| {
+            let anim = (wallpaper::is_animated(&style) && ffmpeg()).then(|| {
                 if panorama {
                     format!("panorama|{style}")
                 } else if mode == "per-display" {

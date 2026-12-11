@@ -66,6 +66,11 @@ struct Live {
 
 impl Tex {
     /// Envia para a GPU (se ainda não foi) e devolve a textura.
+    /// Still to be sent to the GPU (drawn on the CPU or recorded, not uploaded yet).
+    pub fn needs_upload(&self) -> bool {
+        self.pending.borrow().is_some() || self.cmds.borrow().is_some()
+    }
+
     pub fn upload(&self, renderer: &mut GlesRenderer) -> Option<TextureBuffer<GlesTexture>> {
         if let Some(cmds) = self.cmds.borrow_mut().take() {
             match crate::gpuchrome::render(renderer, &cmds, self.px) {
@@ -563,6 +568,17 @@ pub struct StillDock {
     pub gpu: DockGpu,
 }
 
+impl DockGpu {
+    /// Every picture of this Dock (to send them to the GPU ahead: see `startup_warm_gpu`).
+    pub fn textures(&self) -> Vec<&Tex> {
+        let mut v: Vec<&Tex> = self.shelf.iter().map(|s| &s.1).collect();
+        v.extend(self.seps.iter().map(|s| &s.1));
+        v.extend(self.inds.iter().map(|s| &s.1));
+        v.extend(self.icons.iter().map(|e| &*e.tex));
+        v
+    }
+}
+
 #[derive(Default)]
 pub struct DockGpu {
     /// Tema, ícones, desenho e escala das peças guardadas (mudou → refaz tudo).
@@ -655,6 +671,8 @@ pub struct Chrome {
     pub dock_pressed: Option<usize>,
     /// O Dock em peças na GPU: a ampliação só muda posições e tamanhos.
     pub dock_gpu: DockGpu,
+    /// Some of the Dock's icons are still to be drawn (the session's splash waits for them).
+    pub dock_incomplete: bool,
     /// The Docks of the other monitors, drawn still (each with its own minimized
     /// windows); the one under the mouse is the live one above.
     pub dock_stills: Vec<StillDock>,
@@ -1722,6 +1740,20 @@ impl Glove {
         MenuLevel { nodes, items, origin, size: (w as i32, h as i32).into(), hover: None, parent: None, key: None, buffer: None }
     }
 
+    /// Draws a menu of the bar hidden, once (the session start): its letters and icons are
+    /// then ready for the first opening.
+    pub(crate) fn preload_menu(&mut self, target: BarTarget) {
+        let saved = self.chrome.menu.take();
+        self.open_bar_menu(target);
+        if let Some(m) = self.chrome.menu.take() {
+            let sc = self.scale() as f32;
+            for lv in &m.levels {
+                let _ = chrome::menu(&self.fonts, &self.theme, &lv.items, None, sc);
+            }
+        }
+        self.chrome.menu = saved;
+    }
+
     /// Menu principal, como o da era: Sobre, Preferências, Dock ▸, Itens Recentes ▸,
     /// Forçar Encerrar, Repouso, Reiniciar, Desligar e Encerrar Sessão.
     pub fn open_main_menu(&mut self) {
@@ -2193,6 +2225,7 @@ impl Glove {
     }
 
     pub fn prepare_chrome(&mut self) {
+        let t0 = std::time::Instant::now();
         self.greeter_follow();
         let scale = self.scale();
         if scale != self.chrome.last_scale {
@@ -2215,12 +2248,15 @@ impl Glove {
         // screens or CPU drawing, and choosing a wallpaper saves the settings several times;
         // each of those redrew the whole screen on the CPU (up to ~116 ms in one frame).
         let key = (w, h, sc.to_bits(), self.theme.variant.id(), wallpaper_style_key(&self.config.wallpaper));
-        if self.chrome.wallpaper_key != Some(key) {
+        // (During the splash, while its picture is still being opened, it waits.)
+        if self.chrome.wallpaper_key != Some(key) && !self.wallpaper_waits() {
             self.chrome.wallpaper = wallpaper::render_style(&self.theme, &self.config.wallpaper, w as f32, h as f32, sc).map(to_tex);
             self.chrome.wallpaper_key = Some(key);
         }
         // O papel de cada monitor (o modo, o ajuste e os animados).
-        self.prepare_wallpapers();
+        if !self.wallpaper_waits() {
+            self.prepare_wallpapers();
+        }
         if stage == Some(1) {
             self.prepare_startup();
             return;
@@ -2325,6 +2361,8 @@ impl Glove {
         self.prepare_dock();
         self.prepare_minimized();
         self.prepare_decorations();
+        // The session's splash: what the first use will show, readied in the frame's time left.
+        self.startup_preload(t0);
     }
 
     /// The items of the Dock of the monitor `area`: the same apps on every monitor, and
@@ -2499,8 +2537,12 @@ impl Glove {
         let hover = if self.dock_menu_open() { None } else { self.chrome.dock_hover };
         let zooming = zoom > 0.0 || self.chrome.dock_zoom_anim.is_some() || resizing;
         let mut g = std::mem::take(&mut self.chrome.dock_gpu);
-        self.fill_dock_gpu(&mut g, &items, &layout, hover, zooming);
+        let complete = self.fill_dock_gpu(&mut g, &items, &layout, hover, zooming);
         self.chrome.dock_gpu = g;
+        self.chrome.dock_incomplete = !complete;
+        if !complete {
+            self.dirty = true;
+        }
         // The Docks of the other monitors: still, each with its own minimized windows.
         let mut old = std::mem::take(&mut self.chrome.dock_stills);
         let mut stills = Vec::new();
@@ -2516,7 +2558,10 @@ impl Glove {
             let (b, m) = fit(&its, (area.size.w, area.size.h));
             let l = chrome::dock_layout_on(&its, None, 0.0, b, m, side);
             let mut gpu = old.iter().position(|s| s.area == area).map(|i| old.remove(i).gpu).unwrap_or_default();
-            self.fill_dock_gpu(&mut gpu, &its, &l, None, resizing);
+            if !self.fill_dock_gpu(&mut gpu, &its, &l, None, resizing) {
+                self.chrome.dock_incomplete = true;
+                self.dirty = true;
+            }
             stills.push(StillDock { area, layout: l, gpu });
         }
         self.chrome.dock_stills = stills;
@@ -2535,8 +2580,13 @@ impl Glove {
     }
 
     /// Garante as texturas das peças do Dock e calcula onde vai cada uma.
-    fn fill_dock_gpu(&self, g: &mut DockGpu, items: &[DockItem], layout: &DockLayout, hover: Option<usize>, zooming: bool) {
+    /// False: some icons were left for the next frames (only while the session's splash
+    /// covers the Dock: the first one draws them a few at a time, without a long frame).
+    fn fill_dock_gpu(&self, g: &mut DockGpu, items: &[DockItem], layout: &DockLayout, hover: Option<usize>, zooming: bool) -> bool {
         let sc = self.scale() as f32;
+        let t0 = std::time::Instant::now();
+        let spread = self.startup_covering();
+        let mut complete = true;
         // What the pieces show: the theme's colors, the icon theme, the drawing path and the
         // scale. Not `theme_gen`: it also goes up when only the wallpaper changes, and each
         // time every icon of the Dock was drawn again on the CPU (7–10 ms in one frame).
@@ -2597,6 +2647,10 @@ impl Glove {
             let idx = match pos {
                 Some(p) => p,
                 None => {
+                    if spread && t0.elapsed() > std::time::Duration::from_millis(4) {
+                        complete = false;
+                        continue;
+                    }
                     let lside = px as f32 / sc;
                     let Some((c, pad)) = chrome::dock_icon(&self.fonts, it.icon, it.letter, lside, sc) else { continue };
                     g.icons.push(IconTex { key, tex: std::rc::Rc::new(to_tex(c)), pad, side: lside, used: frame });
@@ -2618,6 +2672,7 @@ impl Glove {
             bytes -= (e.tex.px.0 * e.tex.px.1 * 4) as usize;
         }
         g.scene = Some(scene);
+        complete
     }
 
     /// O que o app da janela contou ao Glove: se tem barra de ferramentas (o item

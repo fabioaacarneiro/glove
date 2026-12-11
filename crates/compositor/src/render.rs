@@ -314,6 +314,19 @@ fn mem_part(renderer: &mut GlesRenderer, loc: (f32, f32), tex: &Tex, scale: f64,
     Some(GloveElement::Texture(TextureRenderElement::from_texture_buffer((p.x.round(), p.y.round()), &buf, Some(alpha), Some(src), Some(size), Kind::Unspecified)))
 }
 
+/// A rectangle of a texture (x, y, w, h in points; None = all of it) at `loc`, in its size.
+fn mem_rect(renderer: &mut GlesRenderer, loc: (f32, f32), tex: &Tex, scale: f64, alpha: f32, part: Option<(f32, f32, f32, f32)>) -> Option<GloveElement> {
+    let buf = tex.upload(renderer)?;
+    let k = tex.px.0 as f64 / tex.size.w.max(1) as f64;
+    let (src, size) = match part {
+        Some((x, y, w, h)) => (Rectangle::new((x as f64 * k, y as f64 * k).into(), ((w as f64 * k).max(1.0), (h as f64 * k).max(1.0)).into()), (w, h)),
+        None => (Rectangle::from_size((tex.px.0 as f64, tex.px.1 as f64).into()), (tex.size.w as f32, tex.size.h as f32)),
+    };
+    let p = Point::<f64, Logical>::from((loc.0 as f64, loc.1 as f64)).to_physical(scale);
+    let size = smithay::utils::Size::<i32, Logical>::from((size.0.round().max(1.0) as i32, size.1.round().max(1.0) as i32));
+    Some(GloveElement::Texture(TextureRenderElement::from_texture_buffer((p.x.round(), p.y.round()), &buf, Some(alpha), Some(src), Some(size), Kind::Unspecified)))
+}
+
 /// Textura esticada para um retângulo lógico (os ícones do Dock na ampliação), com a
 /// transparência (o Dock de um monitor sem o foco).
 fn mem_scaled_alpha(renderer: &mut GlesRenderer, loc: (f64, f64), size: (f64, f64), tex: &Tex, scale: f64, alpha: Option<f32>) -> Option<GloveElement> {
@@ -882,15 +895,15 @@ impl Glove {
 
         // Iniciando sessão: o painel por cima; enquanto cobre, só o papel de parede embaixo.
         if let Some(s) = &self.startup {
-            if let Some(t) = &s.tex {
-                let (x, y) = self.startup_pos();
-                let m = if s.modern { 0 } else { glove_paint::chrome::STARTUP_SHADOW as i32 };
-                out.extend(mem_alpha(renderer, (x - m, y - m).into(), t, sc, Some(s.alpha())));
+            // The panel and its bar as pieces (the bar moves on the GPU: `startup_parts`).
+            for (t, at, part, alpha) in self.startup_parts() {
+                out.extend(mem_rect(renderer, at, t, sc, alpha, part));
             }
             if s.covering() {
                 if let Some(b) = &c.wallpaper {
                     out.extend(mem(renderer, (0, 0).into(), b, sc));
                 }
+                self.startup_warm_gpu(renderer);
                 return out;
             }
         }

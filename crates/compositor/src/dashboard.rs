@@ -337,7 +337,7 @@ fn fetch_weather(city: String, out: Arc<Mutex<Weather>>) {
 }
 
 impl Glove {
-    fn dash_load(&mut self) {
+    pub(crate) fn dash_load(&mut self) {
         if self.dashboard.loaded {
             return;
         }
@@ -506,8 +506,6 @@ impl Glove {
         if self.dashboard.alpha <= 0.0 {
             return;
         }
-        let sc = self.scale() as f32;
-        let tgen = self.theme_gen ^ (sc.to_bits() as u64);
         let (sw, sh) = self.output_size();
         match &mut self.dashboard.dim {
             Some(d) => {
@@ -516,6 +514,19 @@ impl Glove {
             }
             None => self.dashboard.dim = Some(SolidColorBuffer::new((sw, sh), [0.0, 0.0, 0.0, 0.42 * self.dashboard.alpha])),
         }
+        self.dashboard_build_widgets(None);
+    }
+
+    /// The pictures of the widgets, the bar and the buttons (only what changed). Also run by
+    /// the session start, hidden, so that the first opening only shows them.
+    /// With `within`: only the widgets that fit in that time from now are drawn (the
+    /// others on the next call); false then means some were left.
+    pub fn dashboard_build_widgets(&mut self, within: Option<std::time::Duration>) -> bool {
+        let t0 = std::time::Instant::now();
+        let mut complete = true;
+        let sc = self.scale() as f32;
+        let tgen = self.theme_gen ^ (sc.to_bits() as u64);
+        let (sw, _) = self.output_size();
         let (wd, h, m, _, _, _, s) = {
             let n = crate::shell::local_now();
             (n.0, n.4, n.5, n.1, n.2, n.3, n.6)
@@ -552,6 +563,10 @@ impl Glove {
             if w.tex.as_ref().is_some_and(|t| t.0 == key) {
                 continue;
             }
+            if within.is_some_and(|d| t0.elapsed() >= d) {
+                complete = false;
+                continue;
+            }
             let c = match w.kind {
                 WidgetKind::Clock => wg::clock(&self.fonts, h, m, s, &clock_city, sc),
                 WidgetKind::Calendar => wg::calendar(&self.fonts, today, w.cal_shown.unwrap_or((today.0, today.1)), sc),
@@ -579,6 +594,7 @@ impl Glove {
         if self.dashboard.close_tex.as_ref().map(|t| t.0) != Some(tgen) {
             self.dashboard.close_tex = wg::close_button(sc).map(|c| (tgen, to_tex(c)));
         }
+        complete
     }
 
     /// Onde fica o botão da barra (canto de baixo à esquerda; sobe com a barra aberta).

@@ -274,6 +274,9 @@ pub struct Grade {
     swipe: Option<Swipe>,
     /// Getting the tiles ready while closed (after login): the timer is running.
     prewarming: bool,
+    /// The prewarming has page 1 and the background ready (the session's splash waits for
+    /// it: see `grade_preload_ready`).
+    page1_ready: bool,
     /// The selection highlight (a rounded light square), and where it goes this frame.
     highlight_tex: Option<(u64, Tex)>,
     highlight_at: Option<(f32, f32)>,
@@ -627,7 +630,6 @@ impl Glove {
             self.chrome.dock_hover = None;
             self.chrome.animate_dock_zoom(0.0);
         }
-        let saved = load_saved(&glove_config::dir());
         // The apps read in a thread (at login or at the last opening): reading every
         // `.desktop` here held the compositor in the first opening. Only when none is ready
         // (opened right after login) it waits for the reading under way, or reads here.
@@ -660,13 +662,17 @@ impl Glove {
         g.swipe = None;
         // The tiles kept from the last time go with the apps they were drawn for (a tile is
         // known by the app's place in the list): another list, drawn again.
-        if apps != g.apps {
+        // The same list as arranged before (at the prewarming after login, or the last
+        // opening): the same entries (a new arrangement gave the folders new ids, and their
+        // tiles were drawn again at every opening).
+        if apps != g.apps || g.top.is_empty() {
+            let saved = load_saved(&glove_config::dir());
             g.tiles.clear();
             g.tile_gpu.clear();
+            g.apps = apps;
+            g.top = arrange(&g.apps, saved.as_ref(), &mut g.next_id);
+            g.ver += 1;
         }
-        g.apps = apps;
-        g.top = arrange(&g.apps, saved.as_ref(), &mut g.next_id);
-        g.ver += 1;
         g.opened = Some(Instant::now());
         g.anim = Some((g.alpha, 1.0, Instant::now()));
         // Read again (an app installed or removed since): shown when it arrives.
@@ -755,6 +761,7 @@ impl Glove {
             g.ver += 1;
         }
         self.grade.prewarming = true;
+        self.grade.page1_ready = false;
         let _ = self.loop_handle.insert_source(Timer::from_duration(PREWARM_EVERY), |_, _, data| {
             if data.state.grade_prewarm_step() {
                 TimeoutAction::ToDuration(PREWARM_EVERY)
@@ -786,20 +793,53 @@ impl Glove {
             }
         }
         let t0 = Instant::now();
-        for it in order {
-            if t0.elapsed().as_secs_f32() * 1000.0 >= PREWARM_BUDGET_MS {
+        let over = |t0: Instant| t0.elapsed().as_secs_f32() * 1000.0 >= PREWARM_BUDGET_MS;
+        // Page 1 first, then the blurred background (the first opening shows both), then the
+        // rest. The background waits for the wallpaper's picture (opened on a thread of its
+        // own at the session start) instead of opening it here.
+        let per = l.per_page().min(order.len());
+        for it in &order[..per] {
+            if over(t0) {
                 return true;
             }
-            self.grade_ensure_tile(it, &l, sc, true);
+            self.grade_ensure_tile(*it, &l, sc, true);
         }
-        // Last, the blurred background (it reads the wallpaper: the slowest part of an
-        // opening), in a step of its own.
         let (sw, sh) = self.output_size();
         let bg_key = (sw, sh, self.theme_gen);
         if self.grade.bg.as_ref().map(|b| b.0) != Some(bg_key) {
+            if glove_paint::wallpaper::pending(&self.config.wallpaper) || over(t0) {
+                return true;
+            }
             self.grade.bg = blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh).map(|t| (bg_key, t));
+            return true;
+        }
+        // Page 1's textures too (kept while closed: see `KEEP_CLOSED`), so the first opening
+        // only moves them; the session's splash sends them to the GPU.
+        if !self.grade.page1_ready {
+            let page1: Vec<Item> = order[..per].to_vec();
+            self.grade_upload_tiles(&page1, &[], &l, sc);
+        }
+        self.grade.page1_ready = true;
+        for it in &order[per..] {
+            if over(t0) {
+                return true;
+            }
+            self.grade_ensure_tile(*it, &l, sc, true);
         }
         false
+    }
+
+    /// The pictures the first opening shows (to send them to the GPU ahead).
+    pub fn grade_warm_textures(&self) -> Vec<&Tex> {
+        let mut v: Vec<&Tex> = self.grade.bg.iter().map(|b| &b.1).collect();
+        v.extend(self.grade.tile_gpu.values().map(|t| &t.1));
+        v
+    }
+
+    /// The Launchpad's first opening is ready: the apps read, page 1 and the background
+    /// drawn (what the session's splash waits for).
+    pub fn grade_preload_ready(&self) -> bool {
+        self.greeter || self.grade.page1_ready
     }
 
     pub fn close_grade(&mut self) {
@@ -1800,7 +1840,11 @@ impl Glove {
             if closed.elapsed() >= KEEP_CLOSED && held {
                 let g = &mut self.grade;
                 g.grid_tex = None;
-                g.tile_gpu.clear();
+                // Page 1's textures stay (the next opening shows them at once).
+                let per = self.grade_layout().per_page();
+                let page1: std::collections::HashSet<Item> = self.grade.top.iter().take(per).map(Entry::item).collect();
+                let g = &mut self.grade;
+                g.tile_gpu.retain(|k, _| page1.contains(k));
                 g.merge_tex = None;
                 g.fold_gpu = None;
                 g.pos.clear();

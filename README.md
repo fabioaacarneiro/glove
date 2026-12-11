@@ -26,23 +26,44 @@ parceria com uma IA (Claude).
 ## Estado atual
 
 Base visual e de comportamento: **Mac OS X 10.4 Tiger** (com o tema Listras para o visual 10.0–10.2).
-Fases 1 a 15 do [plano](docs/PLANO.md) feitas: a era inteira (1 a 9.16, com a interface em **português e
-inglês**), a Fase 10 (além da era), o instalador e a ISO do **Glove OS** (11), o editor de documentos (12),
-computadores mais simples (13), captura com desenho (14) e papel de parede moderno (15). Ficam em aberto
-13.3, 13.4 e 14.3, e o instalador e a ISO ainda precisam ser testados em computadores de verdade. Como usar
-cada recurso: [docs/USO.md](docs/USO.md).
+Do [plano](docs/PLANO.md), estão feitas:
+- a era inteira (fases 1 a 9.16, com a interface em **português e inglês**);
+- a Fase 10 (além da era);
+- o instalador e a ISO do **Glove OS** (11);
+- o editor de documentos, hoje **Glove Writer** (12 e 28);
+- computadores mais simples (13);
+- captura com desenho (14);
+- papel de parede moderno (15);
+- Discos completo e senha do sistema (16);
+- atualizações (17);
+- a aparência **Moderna** com os ícones do Mide (21);
+- os pedidos do uso real (18 a 22);
+- a Jangada com o motor WebKitGTK (23 e 25).
+
+Seguem em andamento:
+- tudo desenhado pela **placa de vídeo** (27);
+- os apps GTK e Qt com a cara do Glove (29);
+- tudo em inglês por dentro (24).
+
+Os atalhos como no Mac para todos os programas (26) ainda não começaram. As mudanças maiores são
+planejadas com o [OpenSpec](openspec/) (proposta, requisitos, desenho e tarefas). Como usar cada
+recurso: [docs/USO.md](docs/USO.md).
 
 **Sistema (compositor `glove`)**
 
 - Compositor Wayland próprio (Smithay), em **sessão própria** (DRM/KMS + libinput) ou **dentro de uma janela**
 - **Vários monitores**: estender, espelhar ou só um; resolução e escala por tela; nítido em HiDPI e escala fracionada
+- **Escala automática** pela resolução nativa e pelo tamanho da tela (Full HD abaixo de 16" em 1,25×;
+  2K em 1,5× ou 1,25×; 4K em 1,75× ou 1,5×; 8K em 2× ou 1,75×), conferida de novo assim que a placa
+  de vídeo começa a desenhar, também na tela de login
 - **Apps X11** pelo Xwayland, com barra de título do Glove
 - Barra de menu global: menu principal (Itens Recentes, Forçar Encerrar, Repouso, Desligar…),
   menu do app, os **menus de cada app**, submenus e navegação pelo teclado; extras de Wi-Fi,
   volume, bateria (com tempo restante, saúde e ciclos, também em baterias paralelas e Chromebooks em que o firmware não reconhece a bateria: o serviço `glove-battery` a lê direto do EC e desliga o computador antes de ela zerar) e monitor, relógio e nome do usuário (troca rápida de usuário); **bandeja de ícones** (Telegram, Discord, Steam… com o menu de cada app)
 - **Dock** de vidro com ampliação, ícones que pulam ao abrir, menu de contexto com bico, ocultar
   sozinho, posição embaixo/esquerda/direita, efeitos de minimizar **Escala** e **Lâmpada Mágica**
-  (deformação feita na placa de vídeo), miniaturas vivas e Lixo cheio/vazio
+  (deformação feita na placa de vídeo), miniaturas vivas e Lixo cheio/vazio; **pilhas** de pastas
+  (Downloads) em leque, grade ou lista, com o Dock à vista enquanto a pilha está aberta
 - Janelas com sombra, fechar/minimizar/zoom, arrastar (inclusive entre monitores, encolhendo para
   caber) e redimensionar; **Super+Tab** com a faixa de ícones do Tiger; **Exposé** e cantos ativos
 - **Mesa como o Arquivos** do Tiger: os itens da pasta Mesa e os discos, com menus, arrastar (pela
@@ -51,9 +72,11 @@ cada recurso: [docs/USO.md](docs/USO.md).
   menus do Arquivos
 - **Painel de Widgets** (F12): Relógio, Calendário, Calculadora, Clima (Open-Meteo), Lembrete,
   Monitor e Dicionário sobre a tela escurecida, com a barra de widgets do "+"
-- **Todos os Apps** (F4 ou o foguete no Dock): todos os apps instalados em tela cheia, em páginas, sobre
-  o papel de parede desfocado, com busca, pastas (a Utilitários e as que você criar) e arrumação
-  arrastando (segure um ícone até todos balançarem)
+- **Todos os Apps** (F4 ou o foguete no Dock): todos os apps instalados em tela cheia, sobre o papel de
+  parede desfocado, numa grade fixa de **7 × 5** com ícones grandes. As páginas deslizam pela
+  rodinha, arrastando a tela, pelas bolinhas ou pelo teclado. Tem busca, pastas de **7 × 3** também
+  com páginas (a Utilitários e as que você criar) e arrumação arrastando (segure um ícone até todos
+  balançarem). Tudo é movido pela placa de vídeo
 - **Papel de parede** igual em todos os monitores, um por monitor ou em **panorama** (uma imagem
   atravessando os monitores, lado a lado ou empilhados), e **animado** (um vídeo, tocado numa cópia leve
   guardada em cache e pausado com a tela bloqueada, na bateria ou com app em tela cheia)
@@ -70,6 +93,7 @@ cada recurso: [docs/USO.md](docs/USO.md).
   administrador pelo polkit (Discos, gnome-disks, Flatpak, NetworkManager, `pkexec`) mostra a janela
   de senha do Glove
 - Acesso Universal: zoom, cores invertidas, cursor grande
+- **Cursores** no estilo clássico do Mac em todo o sistema (também nos apps GTK, Qt e X11)
 - Arrastar e soltar entre apps, área de transferência de texto e de arquivos
 - Janela Abrir/Salvar do Glove também para outros apps (portal FileChooser: Firefox, Chromium…)
 - **AppImage** com dois cliques: abre ou instala arrastando o ícone para Aplicativos
@@ -81,6 +105,9 @@ cada recurso: [docs/USO.md](docs/USO.md).
   junto) ou outro tema do sistema
 - **Reduzir efeitos** (Preferências ▸ Aparência), para computadores mais simples
 - Redesenha só o que mudou: 0% de CPU parado
+- **Abertura que deixa tudo pronto**: enquanto o painel "Iniciando sessão" está na tela, o Glove
+  prepara o papel de parede, o Dock, os menus, os widgets e a primeira página de Todos os Apps, e já
+  manda tudo para a placa de vídeo (veja [Fluidez](#fluidez))
 
 **Sessão e login**
 
@@ -94,9 +121,9 @@ cada recurso: [docs/USO.md](docs/USO.md).
 | Arquivos | Finder do Tiger: metal, barra lateral, colunas/lista/ícones, prévia com zoom, copiar/mover com progresso, Lixo, Obter Informações, pastas inteligentes, compactar, ejetar (⏏ na barra lateral, ou arrastar o disco para o Lixo), rótulos de cor, Abrir com, Conectar ao Servidor (smb, sftp, ftp, webdav) e Rede, Preferências do Arquivos e Opções de Visualização |
 | Preferências | Grade "Mostrar Todos" com os painéis da era (Aparência, Mesa e Protetor, Dock, Monitores, Som, Rede, Energia, Teclado, Mouse, Trackpad, Data e Hora, Contas, Internacional, Itens de Início, Acesso Universal, Terminal…) |
 | Terminal | Núcleo do Alacritty: truecolor, nvim/htop, mouse, OSC 52, temas, Nerd Font; arrastar um arquivo escreve o caminho |
-| Editor de Texto | Documentos em RTF (abre no Word e no LibreOffice): fontes, parágrafos e régua, estilos, listas, tabelas, imagens, páginas com cabeçalho, rodapé e notas, modelo ABNT, exportar PDF; também texto simples; Localizar/Substituir |
+| Glove Writer | Processador de texto: um documento novo começa numa grade de tipos (Texto Rico, Markdown, OpenDocument e Word), e abre e salva RTF, Markdown, `.odt` e `.docx`. Tem fontes, parágrafos e régua, estilos, listas, tabelas, imagens, páginas com cabeçalho, rodapé e notas, modelo ABNT, exportação para PDF, texto simples e Localizar/Substituir |
 | Visualizador | Imagens (PNG, JPEG, WebP) e PDF, miniaturas, zoom, girar; desenhar sobre as capturas de tela |
-| Jangada | O navegador do Glove OS ([repositório próprio](https://github.com/fabioaacarneiro/jangada)): o motor do Chromium numa janela do Glove, barra de endereço como a do Safari, abas com o ícone dos sites, página inicial e de erro próprias, menu de contexto solto, downloads; leve (a placa de vídeo desenha as páginas, nada rodando de fundo) |
+| Jangada | O navegador próprio do Glove ([repositório próprio](https://github.com/fabioaacarneiro/jangada)), em desenvolvimento ao lado do Firefox, que é o navegador padrão do Glove OS (com o tema do Glove). Usa o motor WebKitGTK (o que as distribuições mantêm), com vídeos H.264 pelo GStreamer. Tem barra de endereço como a do Safari, abas com o ícone dos sites, páginas inicial e de erro próprias, menu de contexto solto e gerenciador de downloads e torrents |
 | Correio | IMAP e SMTP com TLS, caixas, escrever, responder e encaminhar |
 | Agenda e Contatos | Mês em grade com eventos (.ics) e fichas (vCard) |
 | Música | Biblioteca (a pasta Música e as que você juntar), Artistas e Álbuns, listas (M3U), aleatório e repetir; tocador leve em Rust puro |
@@ -117,7 +144,7 @@ cada recurso: [docs/USO.md](docs/USO.md).
 | Mensagens | Bate-papo no IRC (Libera.Chat por padrão, com TLS) em balões |
 | Instalar o Glove OS | Do pendrive (a ISO) para o disco: o disco inteiro ou ao lado de outro sistema |
 
-O Arquivos, o Editor e o Terminal têm **abas**; o Arquivos tem a **Olhada Rápida** (Espaço).
+O Arquivos, o Glove Writer e o Terminal têm **abas**; o Arquivos tem a **Olhada Rápida** (Espaço).
 
 ## Leveza
 
@@ -153,6 +180,42 @@ em escala 1.5):
 Detalhes e como medir: [docs/MEMORIA.md](docs/MEMORIA.md). Regras para manter assim: fontes lidas sob
 demanda, peças da interface vão para a GPU sem cópia na RAM, buffers reaproveitados entre quadros e o
 alocador devolve memória ao sistema.
+
+## Fluidez
+
+A regra do projeto: tudo que se move ou é desenhado na tela vai para a **placa de vídeo**. O
+processador desenha cada peça uma vez (um ícone, um nome, um menu), e a placa move, gira, esmaece
+e recorta essas peças a cada quadro. Exemplos:
+- o leque de Downloads: cada nome é uma textura pequena girada pela placa;
+- Todos os Apps: cada ícone é uma textura própria;
+- a Lâmpada Mágica: a deformação é feita pela placa;
+- a barra de progresso do painel de abertura.
+
+Cada animação nova termina com uma bateria de medições na sessão de teste, sempre com o quadro bem
+abaixo de 16,7 ms (60 quadros por segundo).
+
+**Nada demora no primeiro uso.** O painel "Iniciando sessão" só some quando a mesa está pronta (ou
+depois de 4 s). Enquanto isso, em fatias de poucos milissegundos por quadro:
+- a foto do papel de parede é aberta e ajustada à tela numa linha de execução separada (uma vez só,
+  para a mesa, cada monitor, o bloqueio e o fundo de Todos os Apps);
+- os ícones do Dock são desenhados;
+- os menus têm as letras e os ícones preparados;
+- os widgets do Painel e a primeira página de Todos os Apps ficam prontos, com o fundo desfocado;
+- tudo isso é enviado à placa de vídeo.
+
+Em paralelo, com a menor prioridade de disco, o Glove lê com antecedência o programa dos apps e o
+tema de ícones, para o primeiro app aberto não esperar o disco.
+
+Medido na sessão de teste (versão 0.15.94, preparo do quadro pelo compositor):
+
+| Onde | Antes | Agora |
+|---|---|---|
+| Pior quadro do painel de abertura | ~180 ms (papel de parede) | ~11 ms |
+| Painel de abertura, por quadro | ~2–3 ms | ~0,3 ms |
+| Primeiro menu aberto | 10,4 ms | ~4 ms |
+| Primeira abertura do Painel de Widgets | 16,9 ms | ~6 ms |
+| Primeira abertura de Todos os Apps | ~11 ms | ~3 ms |
+| Todos os Apps, rodinha e arrasto entre páginas | até 117 ms | ~1 ms (pior quadro ~5 ms) |
 
 ## Como rodar
 

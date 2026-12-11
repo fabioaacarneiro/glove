@@ -29,10 +29,27 @@ together with an AI (Claude).
 ## Current state
 
 Look and behavior baseline: **Mac OS X 10.4 Tiger** (plus a Pinstripes theme for the
-10.0–10.2 look). Phases 1 to 15 of the [plan](docs/PLANO.md) (in Portuguese) are done: the whole era (1 to 9.16), phase 10 (beyond
-the era), the **Glove OS** installer and ISO (11), the document editor (12), simpler computers (13),
-screenshots with drawing (14) and modern wallpaper (15). Steps 13.3, 13.4 and 14.3 are still open,
-and the installer and ISO still need testing on real computers. How to use each feature:
+10.0–10.2 look). From the [plan](docs/PLANO.md) (in Portuguese), these are done:
+- the whole era (phases 1 to 9.16, with the interface in **Portuguese and English**);
+- phase 10 (beyond the era);
+- the **Glove OS** installer and ISO (11);
+- the document editor, now **Glove Writer** (12 and 28);
+- simpler computers (13);
+- screenshots with drawing (14);
+- modern wallpaper (15);
+- a complete Disks app and the system password prompt (16);
+- updates (17);
+- the **Modern** look with the Mide icons (21);
+- the requests from real use (18 to 22);
+- Jangada on the WebKitGTK engine (23 and 25).
+
+Still in progress:
+- everything drawn by the **GPU** (27);
+- GTK and Qt apps with the Glove look (29);
+- English everywhere inside the code (24).
+
+Mac-like shortcuts for every program (26) have not started yet. Larger changes are planned with
+[OpenSpec](openspec/) (proposal, requirements, design and tasks). How to use each feature:
 [docs/USAGE.md](docs/USAGE.md).
 
 **System (the `glove` compositor)**
@@ -41,22 +58,28 @@ and the installer and ISO still need testing on real computers. How to use each 
   **inside a window**
 - **Multiple displays**: extend, mirror or main only; resolution and scale per screen; sharp on
   HiDPI and fractional scaling
+- **Automatic scale** from the native resolution and the screen size (Full HD under 16" at 1.25×;
+  2K at 1.5× or 1.25×; 4K at 1.75× or 1.5×; 8K at 2× or 1.75×), checked again as soon as the GPU
+  starts drawing, on the login screen too
 - **X11 apps** through Xwayland, with Glove's title bar
 - Global menu bar: main menu (Recent Items, Force Quit, Sleep, Shut Down…), the app menu, **each
   app's own menus**, submenus and keyboard navigation; Wi-Fi, volume, battery (time left, health and cycles, also for third-party batteries and Chromebooks whose firmware does not recognise the battery: the `glove-battery` service reads it straight from the EC and shuts the computer down before it runs out) and display extras,
   clock and user name (fast user switching); **tray icons** (Telegram, Discord, Steam… with each app's menu)
 - Glass **Dock** with magnification, bouncing icons, context menus, auto-hide, bottom/left/right
   position, **Scale** and **Genie** minimize effects (deformation done on the GPU), live
-  thumbnails and a Trash that fills up
+  thumbnails and a Trash that fills up; folder **stacks** (Downloads) as a fan, grid or list, with
+  the Dock kept in view while a stack is open
 - Windows with shadows, close/minimize/zoom, move (also across displays) and resize; **Super+Tab**
   app switcher; **Exposé** and hot corners
 - **The desktop works like Files**: items from the Desktop folder and the disks, with menus, drag
   and drop, in-place rename, Arrange By, Clean Up and View Options (Ctrl+J)
 - **Widget Dashboard** (F12): Clock, Calendar, Calculator, Weather (Open-Meteo), Note, System
   Monitor and Dictionary
-- **All Apps** (F4 or the rocket in the Dock): every installed app full screen, in pages, over the
-  blurred wallpaper, with search, folders (Utilities and your own) and drag-to-arrange (hold an
-  icon until they all wiggle)
+- **All Apps** (F4 or the rocket in the Dock): every installed app full screen, over the blurred
+  wallpaper, on a fixed **7 × 5** grid with large icons. Pages slide with the mouse wheel, by
+  dragging the screen, with the dots or with the keyboard. It has search, **7 × 3** folders with
+  pages too (Utilities and your own) and drag-to-arrange (hold an icon until they all wiggle).
+  Everything is moved by the GPU
 - **Wallpaper** the same on every display, one per display or as a **panorama** (one picture across
   the displays, side by side or stacked), and **animated** (a video, played from a light cached
   copy and paused when the screen is locked, on battery or with a full-screen app)
@@ -73,6 +96,7 @@ and the installer and ISO still need testing on real computers. How to use each 
   permission through polkit (Disks, gnome-disks, Flatpak, NetworkManager, `pkexec`) shows Glove's
   password window
 - Accessibility: zoom, inverted colors, large cursor
+- Classic Mac-style **cursors** across the whole system (GTK, Qt and X11 apps too)
 - Drag and drop between apps, text and file clipboard
 - Glove's Open/Save sheet also for other apps (FileChooser portal: Firefox, Chromium…)
 - **AppImage** with a double click: runs it, or installs it by dragging the icon onto Applications
@@ -84,6 +108,9 @@ and the installer and ISO still need testing on real computers. How to use each 
   included) or another system theme
 - **Reduce effects** (Preferences ▸ Appearance), for simpler computers
 - Redraws only what changed: 0% CPU when idle
+- **A start that gets everything ready**: while the "Starting session" panel is on screen, Glove
+  prepares the wallpaper, the Dock, the menus, the widgets and the first page of All Apps, and
+  sends it all to the GPU (see [Smoothness](#smoothness))
 
 **Session and login**
 
@@ -97,9 +124,9 @@ and the installer and ISO still need testing on real computers. How to use each 
 | Files | The Tiger file browser: metal, sidebar, columns/list/icons, preview, copy/move with progress, Trash, Get Info, smart folders, compress, eject, color labels, Open With, Connect to Server (smb, sftp, ftp, webdav) and Network |
 | Preferences | "Show All" grid with the era's panes (Appearance, Desktop & Screen Saver, Dock, Displays, Sound, Network, Power Saving, Keyboard, Mouse, Trackpad, Date & Time, Accounts, International, Startup Items, Accessibility, Terminal…) |
 | Terminal | Alacritty core: truecolor, nvim/htop, mouse, OSC 52, themes, Nerd Font |
-| Text Editor | RTF documents (open in Word and LibreOffice): fonts, paragraphs and ruler, styles, lists, tables, pictures, pages with header, footer and footnotes, ABNT template, PDF export; plain text too; Find/Replace |
+| Glove Writer | A word processor: a new document starts on a grid of types (Rich Text, Markdown, OpenDocument and Word), and it opens and saves RTF, Markdown, `.odt` and `.docx`. It has fonts, paragraphs and ruler, styles, lists, tables, pictures, pages with header, footer and footnotes, an ABNT template, PDF export, plain text and Find/Replace |
 | Viewer | Pictures (PNG, JPEG, WebP) and PDF, thumbnails, zoom, rotate; drawing on screenshots |
-| Jangada | The Glove OS browser ([its own repository](https://github.com/fabioaacarneiro/jangada)): the Chromium engine in a Glove window, a Safari-like address bar, tabs with site icons, its own start and error pages, a floating context menu, downloads; light (the GPU draws the pages, nothing running in the background) |
+| Jangada | Glove's own browser ([its own repository](https://github.com/fabioaacarneiro/jangada)), developed alongside Firefox, which is the default browser on Glove OS (with the Glove theme). It uses the WebKitGTK engine (the one the distributions maintain), with H.264 video through GStreamer. It has a Safari-like address bar, tabs with site icons, its own start and error pages, a floating context menu and a downloads and torrents manager |
 | Mail | IMAP and SMTP with TLS, mailboxes, compose, reply and forward |
 | Calendar and Contacts | Month grid with events (.ics) and cards (vCard) |
 | Music | Library (the Music folder and any you add), Artists and Albums, playlists (M3U), shuffle and repeat; light pure-Rust player |
@@ -120,7 +147,7 @@ and the installer and ISO still need testing on real computers. How to use each 
 | Messages | IRC chat (Libera.Chat by default, with TLS) in bubbles |
 | Install Glove OS | From the USB stick (the ISO) to the disk: the whole disk or alongside another system |
 
-Files, Text Editor and Terminal have **tabs**; Files has **Quick Look** (Space).
+Files, Glove Writer and Terminal have **tabs**; Files has **Quick Look** (Space).
 
 ## Lightness
 
@@ -153,6 +180,42 @@ at scale 1.5):
 | `glove-term` | ~1.5 MB idle; 200,000 lines in 0.16 s |
 
 Details and how to measure (in Portuguese): [docs/MEMORIA.md](docs/MEMORIA.md).
+
+## Smoothness
+
+The project's rule: everything that moves or is drawn on screen goes to the **GPU**. The processor
+draws each piece once (an icon, a name, a menu), and the GPU moves, turns, fades and crops those
+pieces every frame. Examples:
+- the Downloads fan: each name is a small texture turned by the GPU;
+- All Apps: each icon is a texture of its own;
+- the Genie effect: the deformation is done by the GPU;
+- the startup panel's progress bar.
+
+Every new animation ends with a round of measurements in the test session, always with frames
+well under 16.7 ms (60 frames per second).
+
+**Nothing is slow the first time.** The "Starting session" panel only goes away once the desktop is
+ready (or after 4 s). Meanwhile, in slices of a few milliseconds per frame:
+- the wallpaper photo is opened and fitted to the screen on a thread of its own (once, for the
+  desktop, each display, the lock screen and the All Apps background);
+- the Dock icons are drawn;
+- the menus get their letters and icons ready;
+- the Dashboard widgets and the first page of All Apps are made ready, with the blurred background;
+- all of it is sent to the GPU.
+
+At the same time, at the lowest disk priority, Glove reads the apps' program and the icon theme
+ahead, so that the first app opened does not wait for the disk.
+
+Measured in the test session (version 0.15.94, frame preparation by the compositor):
+
+| Where | Before | Now |
+|---|---|---|
+| Worst frame of the startup panel | ~180 ms (wallpaper) | ~11 ms |
+| Startup panel, per frame | ~2–3 ms | ~0.3 ms |
+| First menu opened | 10.4 ms | ~4 ms |
+| First Dashboard opening | 16.9 ms | ~6 ms |
+| First All Apps opening | ~11 ms | ~3 ms |
+| All Apps, wheel and drag between pages | up to 117 ms | ~1 ms (worst frame ~5 ms) |
 
 ## Running
 
