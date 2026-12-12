@@ -1,0 +1,4 @@
+- [x] 1 Registro das formas e `Canvas::gpu_shape` (fill e stroke)
+- [x] 2 `GCmd::Shape` com reprodução exata na CPU
+- [x] 3 Programa de formas no desenhista GL (distância, degradê linear e radial) e volta à imagem sem ele
+- [x] 4 `shape_check` em 4 temas e 3 escalas; auditoria; capturas de menus e do Dock em claro e escuro

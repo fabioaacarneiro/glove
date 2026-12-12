@@ -2168,6 +2168,10 @@ Editor), não o Dock. A ordem passou a ser esta:
     temas) entram na lista só como referência, e a placa guarda a textura (`draw_frozen`). Os
     ponteiros do relógio do Painel são girados pela placa, e o mostrador só é desenhado quando
     a cidade, o tema ou a escala mudam (Painel aberto: ~2–3 ms → ~0,26 ms por segundo).
+  - [x] Formas pela placa (Glove OS 0.15.98): retângulos arredondados, círculos e elipses, lisos ou
+    com degradê linear ou radial, desenhados pela distância num programa próprio (o Dock ao passar
+    o mouse: ~1,04 → ~0,28 ms por quadro). `ui/crates/ui/examples/shape_check.rs` compara GPU e
+    CPU peça por peça.
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)
