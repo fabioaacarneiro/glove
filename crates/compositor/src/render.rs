@@ -826,7 +826,11 @@ impl Glove {
             let pos = self.grade_grid_pos();
             if let Some(fg) = g.fold_gpu.as_ref().filter(|_| g.fold_gpu_on) {
                 // A folder open (or opening): the apps of its page as tiles of their own (cut
-                // to the band), the highlight, then the ready layers, moved and cut.
+                // to the band; in the edit mode turned by the GPU, the dragged one in front),
+                // the highlight, then the ready layers, moved and cut.
+                if self.grade_has_jiggle() {
+                    self.jiggle_elements(renderer, sc, g.alpha, &mut out);
+                }
                 for (t, at, crop, size, alpha) in self.grade_band_parts(false) {
                     out.extend(mem_part(renderer, at, t, sc, alpha * g.alpha, crop, size));
                 }

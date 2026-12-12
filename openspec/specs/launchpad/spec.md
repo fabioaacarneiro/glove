@@ -55,3 +55,14 @@ Depois do login, os ícones da grade SHALL ser preparados em segundo plano, sem 
 #### Scenario: Abrir depois de horas
 - **WHEN** a grade abre pela primeira vez muito tempo depois do login
 - **THEN** todos os ícones da primeira página já estão prontos e nenhum quadro da abertura passa de 16,7 ms de preparo
+
+### Requirement: Pasta aberta no modo de edição
+No modo de edição, clicar numa pasta SHALL abri-la sem sair do modo de edição: os apps dela SHALL balançar e poder ser arrastados, para dentro da pasta ou para fora (soltos na grade). A pasta aberta nesse modo SHALL ser desenhada pela GPU (as camadas prontas da faixa e os apps como texturas giradas), com o preparo do quadro na CPU abaixo de 1 ms.
+
+#### Scenario: Tirar um app da pasta
+- **WHEN** o modo de edição está ligado, o usuário clica na pasta e arrasta um app dela para cima da faixa
+- **THEN** a pasta fecha, o app vai para a grade e o modo de edição continua
+
+#### Scenario: Sem lentidão
+- **WHEN** a pasta está aberta no modo de edição
+- **THEN** nenhum quadro pinta a grade na CPU, e o preparo médio fica abaixo de 1 ms

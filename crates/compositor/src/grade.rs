@@ -1133,11 +1133,8 @@ impl Glove {
                 if self.grade.folder == Some(id) && !self.grade.closing {
                     self.grade_close_folder();
                 } else {
-                    // In edit mode: first the jiggle ends, then the folder opens (the open
-                    // folder then goes on the GPU, not redrawn on the CPU each frame).
-                    if self.grade.edit {
-                        self.grade_exit_edit();
-                    }
+                    // In edit mode it stays in it: the folder's apps jiggle (on the GPU) and can
+                    // be dragged out.
                     self.grade_open_folder(id);
                 }
             }
@@ -1972,11 +1969,12 @@ impl Glove {
         //   (`fold_gpu`), and the apps of the folder's page as tiles of their own;
         // - no folder: each tile of the page (and of the one beside, while sliding) as a
         //   texture of its own, moved (and turned in the edit mode) by the GPU;
-        // - a folder in the edit mode, a rename or a search with nothing found: the grid
-        //   drawn on the CPU, as before.
+        // - a folder in the edit mode: the same layers, its apps jiggling (and the one
+        //   dragged) as tiles turned by the GPU;
+        // - a rename or a search with nothing found: the grid drawn on the CPU, as before.
         let g = &self.grade;
         let band_now = slots.band_geo.is_some() || g.fold_anim.is_some();
-        let cpu_band = band_now && (g.edit || g.drag.is_some() || g.rename.is_some() || self.searching());
+        let cpu_band = band_now && (g.rename.is_some() || self.searching());
         let fold_gpu = band_now && !cpu_band && self.grade_band_at(&l, 1.0).is_some();
         let empty_search = self.searching() && slots.main.iter().all(|s| s.0.is_none());
         let tiles = !band_now && !empty_search && g.rename.is_none();
@@ -1997,7 +1995,7 @@ impl Glove {
         }
         if tiles {
             self.grade_build_tiles(&l, &slots, &side, sc);
-        } else {
+        } else if !fold_gpu {
             self.grade.jiggle.clear();
             self.grade.merge_at_pos = None;
         }
@@ -2163,6 +2161,10 @@ impl Glove {
     fn grade_build_band_parts(&mut self, l: &Layout, slots: &Slots, fside: &[(Item, f32, f32)], sc: f32) {
         let mut wanted: Vec<Item> = slots.band.iter().filter_map(|s| s.0.map(Item::App)).collect();
         wanted.extend(fside.iter().map(|s| s.0));
+        if let Some(d) = &self.grade.drag {
+            wanted.push(d.entry.item());
+        }
+        self.grade.merge_at_pos = None;
         wanted.extend(slots.main.iter().filter_map(|s| s.0));
         self.grade_upload_tiles(&wanted, &[], l, sc);
         let g = &self.grade;
@@ -2188,14 +2190,26 @@ impl Glove {
         let g = &self.grade;
         let Some(b) = slots.band_geo else {
             self.grade.band_parts.clear();
+            self.grade.jiggle.clear();
             self.grade.highlight_at = None;
             return;
         };
         let (top, bot) = (b.top, b.top + b.h);
         let mut parts = Vec::new();
+        // Edit mode (the band open and still) or dragging: the apps as tiles turned by the
+        // GPU (the jiggle), the dragged one in front, over everything.
+        let turned = (g.edit || g.drag.is_some()) && g.fold_anim.is_none();
+        let mut jig = Vec::new();
+        if let Some(d) = &g.drag {
+            jig.push((d.entry.item(), (d.pos.0 - d.grab.0 - m, d.pos.1 - d.grab.1 - m), 0.0, 1.12, 0.92));
+        }
         let items = slots.band.iter().filter_map(|s| s.0.map(|a| (Item::App(a), s.1 + g.fview, s.2))).chain(fside.iter().copied());
         for (it, x, y) in items {
             let (tx, ty) = (x - m, y - m);
+            if turned && ty >= top - 1.0 && ty + th <= bot + 1.0 {
+                jig.push((it, (tx, ty), jiggle_angle(g, it), 1.0, 1.0));
+                continue;
+            }
             let start = (top - ty).max(0.0);
             let end = (bot - ty).min(th);
             if end - start < 1.0 {
@@ -2205,8 +2219,9 @@ impl Glove {
             parts.push((it, (tx, ty + start), crop, 1.0));
         }
         let first = g.fpage * FOLDER_PER;
-        let hl = g.selected.filter(|_| g.fold_anim.is_none() && g.fview.abs() < 0.5).and_then(|s| s.checked_sub(first)).and_then(|k| slots.band.get(k)).map(|s| (s.1, s.2));
+        let hl = g.selected.filter(|_| !g.edit && g.drag.is_none() && g.fold_anim.is_none() && g.fview.abs() < 0.5).and_then(|s| s.checked_sub(first)).and_then(|k| slots.band.get(k)).map(|s| (s.1, s.2));
         self.grade.band_parts = parts;
+        self.grade.jiggle = jig;
         self.grade.highlight_at = hl;
         if hl.is_some() {
             self.grade_ensure_highlight(l, sc);
@@ -2564,6 +2579,11 @@ impl Glove {
     /// The edit mode on the GPU, for the renderer, front first: the texture, its top-left
     /// corner on the screen (logical points), the angle in degrees, the zoom, the opacity
     /// and the turning point inside the texture (pixels). Then the glass frame, if any.
+    /// Tiles turned by the GPU this frame (the grid's, or the open folder's in edit mode).
+    pub fn grade_has_jiggle(&self) -> bool {
+        !self.grade.jiggle.is_empty()
+    }
+
     pub fn grade_jiggle_parts(&self) -> (Vec<(&Tex, (f32, f32), f32, f32, f32, (f32, f32))>, Option<(&Tex, (f32, f32))>) {
         let g = &self.grade;
         let l = self.grade_layout();

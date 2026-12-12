@@ -2188,6 +2188,10 @@ Editor), não o Dock. A ordem passou a ser esta:
     e os papéis desenhados por código gravados para a GPU (protetor "ondas": ~9,2 → ~0,8 ms por
     quadro; abrir o bloqueio: pior quadro ~18,5 → ~7 ms). Na CPU fica só abrir a imagem do papel
     e ajustá-la à tela, numa linha de execução própria.
+  - [x] Pasta do Launchpad no modo de edição pela placa (Glove OS 0.15.102): clicar na pasta no
+    modo de edição abre a pasta e continua editando; os apps dela balançam pela GPU e podem ser
+    puxados para fora (antes a grade inteira era redesenhada na CPU a cada quadro; agora o
+    preparo fica em ~0,15–0,2 ms).
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)
