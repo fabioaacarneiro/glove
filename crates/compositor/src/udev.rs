@@ -820,8 +820,8 @@ pub fn init(event_loop: &mut EventLoop<CalloopData>, state: &mut Glove, dh: &Dis
                 // O monitor externo saiu com a tampa fechada: vale como fechar a tampa sem
                 // ele (apaga a tela e bloqueia), em vez de religar a tela embutida fechada.
                 if lid_alone(data.state.lid_closed, data.state.idle.screen_off, list.iter().map(|c| c.name.as_str())) {
-                    tracing::info!("tampa fechada e sem monitor externo: apagando a tela");
-                    data.state.screen_off();
+                    tracing::info!("tampa fechada e sem monitor externo");
+                    data.state.lid_alone();
                 }
             }
             render_drm(data);

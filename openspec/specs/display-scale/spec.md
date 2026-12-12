@@ -54,3 +54,14 @@ A resolução e a escala do principal (`mode`/`scale`) SHALL valer só para o mo
 #### Scenario: Notebook fechado, só o monitor externo
 - **WHEN** `output = "eDP-1"`, `mode = "1920x1080@60"` e só o HDMI-A-1 (4K) está conectado
 - **THEN** o HDMI-A-1 liga em 3840 × 2160, não em 1920 × 1080
+
+### Requirement: Tampa fechada com monitor externo
+O Glove SHALL assumir a tampa do logind desde a partida (trava `handle-lid-switch`) e ler se ela está fechada antes de acender as telas. Com um monitor externo ligado, fechar a tampa SHALL só desligar a tela embutida, sem repouso nem bloqueio. Sem monitor externo, fechar a tampa SHALL bloquear e então fazer o que o logind está configurado para fazer (`HandleLidSwitch`, ou `HandleLidSwitchExternalPower` na tomada).
+
+#### Scenario: Entrar com a tampa fechada e o monitor externo
+- **WHEN** o usuário entra na sessão com a tampa fechada e só o monitor externo em uso
+- **THEN** a tela embutida não acende, o sistema não suspende e a sessão não é bloqueada
+
+#### Scenario: Fechar a tampa sem monitor externo
+- **WHEN** a tampa fecha sem monitor externo e o logind está configurado para `suspend-then-hibernate`
+- **THEN** a tela de bloqueio aparece e o Glove pede `systemctl suspend-then-hibernate`

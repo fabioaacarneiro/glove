@@ -15,6 +15,12 @@ context: |
     tela do usuário. Não há sudo.
   - Cada versão sai como commit "Glove OS X.Y.Z" + tag vX.Y.Z, que publica release, apt e
     ISO; os pacotes do sistema vêm do debian/ e do CI.
+  - REGRA FORTE: o Glove é desenhado e renderizado pela GPU, inteiro ou quase. Toda peça nova
+    (compositor, apps, tela de login, protetores, efeitos) nasce como lista de comandos da GPU
+    (`chrome::gpu_canvas`, formas, imagens guardadas pela placa, programas GL); animação é a
+    placa mexendo em texturas já prontas. A CPU só pinta o que a GPU não consegue, fora do
+    quadro e como reserva, e isso é anotado na spec gpu-drawing com o motivo e o plano de
+    levar para a GPU. Toda mudança visual mede o preparo na CPU antes e depois.
   - O usuário revisa as propostas: escreva o comportamento do ponto de vista dele, com
     cenários verificáveis.
 

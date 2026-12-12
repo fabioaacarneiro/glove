@@ -254,6 +254,9 @@ pub struct Glove {
     pub debug_output: Option<smithay::output::Output>,
     /// Tampa do notebook fechada (com monitor externo, a tela embutida desliga).
     pub lid_closed: bool,
+    /// The lid taken over from logind (a "block" lock on handle-lid-switch): Glove decides
+    /// what closing it does. `None`: logind handles it.
+    pub lid_hold: Option<zbus::zvariant::OwnedFd>,
     /// Os monitores precisam ser reorganizados (a tampa abriu ou fechou).
     pub reconfigure_outputs: bool,
     /// Depuração: capturar a imagem que um monitor extra mostraria (arquivo, área, escala).
@@ -422,6 +425,7 @@ impl Glove {
             outputs_before: Vec::new(),
             debug_output: None,
             lid_closed: false,
+            lid_hold: None,
             reconfigure_outputs: false,
             extra_shot: None,
         }

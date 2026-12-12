@@ -178,6 +178,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = Glove::new(&mut event_loop, display);
 
     let backend = if want_drm() {
+        // The lid is Glove's from the start (before the first screens are lit): logind does
+        // not suspend on its own while the screens change hands at login.
+        let (hold, closed) = lock::take_lid();
+        state.lid_hold = hold;
+        state.lid_closed = closed;
         Backend::Drm(udev::init(&mut event_loop, &mut state, &display_handle)?)
     } else {
         let (backend, output) = winit::init(&mut event_loop, &mut state, &display_handle)?;

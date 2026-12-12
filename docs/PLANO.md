@@ -44,6 +44,12 @@ use as páginas da [512pixels](https://512pixels.net/projects/aqua-screenshot-li
    publica a ISO e os pacotes na release do GitHub (`.github/workflows/iso.yml`). Correções soltas entre
    etapas não mudam a versão.
 
+**Regra forte — tudo pela GPU.** O Glove é desenhado e renderizado pela placa de vídeo, inteiro ou
+quase. Toda peça nova (compositor, apps, tela de login, protetores, efeitos) nasce como lista de
+comandos da GPU; animação é a placa mexendo em texturas já prontas. A CPU só pinta o que a placa não
+consegue, fora do quadro e como reserva, anotado na spec `gpu-drawing` com o motivo. Toda mudança
+visual mede o preparo na CPU antes e depois.
+
 Legenda de esforço: **P** pequeno (horas), **M** médio (1–2 dias), **G** grande (vários dias).
 
 ---

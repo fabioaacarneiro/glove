@@ -104,6 +104,46 @@ pub(crate) fn share_photo() {
 }
 
 /// O que o logind avisa sobre repouso e hibernação (`watch_sleep`).
+/// Takes the lid over from logind (a "block" lock on `handle-lid-switch`, as desktops do) and
+/// tells whether it is closed now. Without logind: (None, false), and logind (if any) keeps it.
+pub fn take_lid() -> (Option<zbus::zvariant::OwnedFd>, bool) {
+    let run = || -> zbus::Result<(Option<zbus::zvariant::OwnedFd>, bool)> {
+        let conn = zbus::blocking::Connection::system()?;
+        let logind = zbus::blocking::Proxy::new(&conn, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
+        let closed: bool = logind.get_property("LidClosed").unwrap_or(false);
+        let hold = logind
+            .call("Inhibit", &("handle-lid-switch", "Glove", "Glove decide o que fechar a tampa faz", "block"))
+            .map_err(|e| tracing::warn!("tampa: fica com o logind ({e})"))
+            .ok();
+        Ok((hold, closed))
+    };
+    let (hold, closed) = run().unwrap_or_else(|e| {
+        tracing::warn!("tampa: sem o logind ({e})");
+        (None, false)
+    });
+    tracing::info!("tampa {} na partida{}", if closed { "fechada" } else { "aberta" }, if hold.is_some() { "; o Glove cuida dela" } else { "" });
+    (hold, closed)
+}
+
+/// What logind is set to do when the lid closes with no external monitor (`HandleLidSwitch`,
+/// or `HandleLidSwitchExternalPower` on the power cable when it is set).
+fn lid_action(on_battery: bool) -> String {
+    let read = || -> zbus::Result<String> {
+        let conn = zbus::blocking::Connection::system()?;
+        let logind = zbus::blocking::Proxy::new(&conn, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
+        let base: String = logind.get_property("HandleLidSwitch")?;
+        if !on_battery {
+            if let Ok(ext) = logind.get_property::<String>("HandleLidSwitchExternalPower") {
+                if !ext.is_empty() {
+                    return Ok(ext);
+                }
+            }
+        }
+        Ok(base)
+    };
+    read().unwrap_or_else(|_| "suspend".into())
+}
+
 pub enum SleepEvent {
     /// O pedido de espera foi aceito (na partida e a cada volta do repouso).
     Hold(Option<zbus::zvariant::OwnedFd>),
@@ -255,23 +295,52 @@ impl Glove {
         false
     }
 
-    /// Tampa do notebook: fechada apaga (e bloqueia); aberta acende.
+    /// Notebook lid. With an external monitor only the built-in screen turns off and on.
+    /// Without one, closing it does what logind would do (its HandleLidSwitch), locking first;
+    /// opening it lights the screen.
     pub fn lid(&mut self, closed: bool) {
-        tracing::info!("tampa {}", if closed { "fechada" } else { "aberta" });
         let was = std::mem::replace(&mut self.lid_closed, closed);
-        // Com monitor externo, só a tela embutida liga e desliga (como no modo "tampa fechada").
-        let external = self.space.outputs().any(|o| !["eDP", "LVDS", "DSI"].iter().any(|p| o.name().starts_with(p)));
-        if external && !self.nested {
-            if was != closed {
-                self.reconfigure_outputs = true;
+        // The state it already had (libinput tells it when the device shows up): nothing to do.
+        if was == closed {
+            return;
+        }
+        tracing::info!("tampa {}", if closed { "fechada" } else { "aberta" });
+        if self.nested {
+            if closed {
+                self.screen_off();
+            } else {
+                self.note_input();
             }
+            return;
+        }
+        let any = self.space.outputs().next().is_some();
+        let external = self.space.outputs().any(|o| !["eDP", "LVDS", "DSI"].iter().any(|p| o.name().starts_with(p)));
+        // With an external monitor (or before the screens are set up): only the built-in one.
+        if external || !any {
+            self.reconfigure_outputs = true;
             self.note_input();
             return;
         }
         if closed {
-            self.screen_off();
+            self.lid_alone();
         } else {
             self.note_input();
+        }
+    }
+
+    /// The lid is closed and no external monitor is left: what logind is set to do.
+    pub fn lid_alone(&mut self) {
+        if self.lid_hold.is_none() {
+            // logind decides (and Glove only turns the screen off and locks).
+            self.screen_off();
+            return;
+        }
+        let on_battery = self.extras.battery.as_ref().is_some_and(|b| !b.on_ac);
+        let action = lid_action(on_battery);
+        tracing::info!("tampa fechada sem monitor externo: {action}");
+        match action.as_str() {
+            "suspend" | "hibernate" | "hybrid-sleep" | "suspend-then-hibernate" | "poweroff" | "halt" if !self.nested => self.sleep_as(&action),
+            _ => self.screen_off(),
         }
     }
 
@@ -299,7 +368,17 @@ impl Glove {
                 };
                 let signals = logind.receive_signal("PrepareForSleep")?;
                 tracing::info!("repouso: acompanhando o logind");
-                let _ = tx.send(SleepEvent::Hold(hold()));
+                // At login a sleep may still be on its way (logind refuses the wait while it
+                // runs): asked again a few times.
+                let mut fd = hold();
+                for _ in 0..10 {
+                    if fd.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    fd = hold();
+                }
+                let _ = tx.send(SleepEvent::Hold(fd));
                 for msg in signals {
                     let Ok(going) = msg.body().deserialize::<bool>() else { continue };
                     if going {
@@ -357,13 +436,20 @@ impl Glove {
     /// repouso), o monitor fica apagado e a sessão bloqueada do mesmo jeito; antes, a tela
     /// ficava acesa com a mesa ou o painel de senha.
     pub fn sleep(&mut self) {
+        self.sleep_as("suspend");
+    }
+
+    /// Like `sleep`, with the systemctl verb (`suspend`, `hibernate`, `suspend-then-hibernate`…).
+    pub fn sleep_as(&mut self, verb: &str) {
+        let verb = verb.to_string();
         if self.config.energy.require_password {
             self.lock_screen();
         }
         self.close_menu();
         self.dirty = true;
         self.loop_handle
-            .insert_source(Timer::from_duration(SLEEP_SHOW_LOCK), |_, _, data| {
+            .insert_source(Timer::from_duration(SLEEP_SHOW_LOCK), move |_, _, data| {
+                let verb = verb.clone();
                 data.state.screen_off();
                 // Dentro de outro desktop, quem põe o computador para dormir é ele.
                 if data.state.nested {
@@ -373,8 +459,9 @@ impl Glove {
                 // Um instante para o monitor apagar antes de o sistema dormir.
                 data.state
                     .loop_handle
-                    .insert_source(Timer::from_duration(Duration::from_millis(500)), |_, _, _| {
-                        std::thread::spawn(|| match std::process::Command::new("systemctl").arg("suspend").output() {
+                    .insert_source(Timer::from_duration(Duration::from_millis(500)), move |_, _, _| {
+                        let verb = verb.clone();
+                        std::thread::spawn(move || match std::process::Command::new("systemctl").arg(&verb).output() {
                             Ok(o) if o.status.success() => {}
                             Ok(o) => tracing::warn!("repouso: o sistema não suspendeu ({})", String::from_utf8_lossy(&o.stderr).trim()),
                             Err(e) => tracing::warn!("repouso: sem o systemctl ({e})"),
