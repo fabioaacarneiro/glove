@@ -2192,6 +2192,11 @@ Editor), não o Dock. A ordem passou a ser esta:
     modo de edição abre a pasta e continua editando; os apps dela balançam pela GPU e podem ser
     puxados para fora (antes a grade inteira era redesenhada na CPU a cada quadro; agora o
     preparo fica em ~0,15–0,2 ms).
+  - [x] Launchpad todo pela placa (Glove OS 0.15.103): renomear pasta e busca sem resultado não
+    desenham mais a grade na CPU (renomear: as camadas da faixa e o campo como peça própria, na
+    frente do brilho — preparo ~0,3–0,4 ms; busca vazia: só a mensagem gravada para a GPU); a
+    borda de baixo e o brilho da faixa, o bico, a linha clara e o campo de busca gravados para a
+    GPU. Teste `launchpad_pieces_are_gpu`: nenhum pixel pintado na CPU em 3 escalas.
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)

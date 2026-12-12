@@ -851,6 +851,10 @@ impl Glove {
                         FoldPart::Body => &fg.body,
                         FoldPart::Bottom => &fg.bottom,
                         FoldPart::Glow => &fg.glow,
+                        FoldPart::Title => match &g.rename_tex {
+                            Some((_, t)) => t,
+                            None => continue,
+                        },
                     };
                     out.extend(mem_part(renderer, at, t, sc, alpha * g.alpha, crop, size));
                 }
@@ -860,7 +864,9 @@ impl Glove {
                 }
             } else if g.jiggle_on {
                 self.jiggle_elements(renderer, sc, g.alpha, &mut out);
-            } else if let Some((_, t)) = &g.grid_tex {
+            }
+            // A search with nothing found: its message.
+            if let Some((_, t)) = &g.grid_tex {
                 out.extend(mem_alpha(renderer, pos, t, sc, a));
             }
             if let Some((_, t)) = &g.bg {

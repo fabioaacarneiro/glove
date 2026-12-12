@@ -261,7 +261,10 @@ pub struct Grade {
     /// The background waited one round for the wallpaper to be on the GPU.
     pub bg_waited: bool,
     pub field_tex: Option<(u64, Tex)>,
+    /// The message of a search with nothing found (over the grid).
     pub grid_tex: Option<(u64, Tex)>,
+    /// The field of the folder being renamed (a piece of its own, over the band's layers).
+    pub rename_tex: Option<(u64, Tex)>,
     /// Bolinhas das páginas (paradas enquanto as páginas deslizam).
     pub dots_tex: Option<(u64, Tex)>,
     /// The dots of the pages of the open folder, at the bottom of its band.
@@ -293,14 +296,14 @@ pub struct Grade {
     /// Pasta abrindo ou fechando: as camadas prontas, que a GPU só move, recorta e
     /// esmaece a cada quadro (sem redesenhar a grade inteira).
     pub fold_gpu: Option<FoldGpu>,
-    /// O quadro de agora usa as camadas (e não a `grid_tex`).
+    /// O quadro de agora usa as camadas (e não os ladrilhos soltos).
     pub fold_gpu_on: bool,
     /// Edit mode on the GPU: each tile is a texture of its own (with a transparent margin,
     /// so it can turn without being cut), sent once; the GPU turns them every frame. The
     /// whole grid used to be drawn again on the CPU for each frame, which an older laptop
     /// processor (i5-4200U) could not do in time.
     tile_gpu: HashMap<Item, (u64, Tex)>,
-    /// The frame now uses `jiggle` (and not `grid_tex`).
+    /// The frame now uses `jiggle` (the tiles of the page as textures of their own).
     pub jiggle_on: bool,
     /// What to draw, front first: the tile, the top-left corner of its texture (logical
     /// points on the screen), the angle in degrees, the zoom and the opacity.
@@ -340,6 +343,8 @@ pub enum FoldPart {
     Body,
     Bottom,
     Glow,
+    /// The field of a folder being renamed (in front of all).
+    Title,
 }
 
 /// Altura do bico da faixa (acima do topo dela).
@@ -1971,25 +1976,43 @@ impl Glove {
         //   texture of its own, moved (and turned in the edit mode) by the GPU;
         // - a folder in the edit mode: the same layers, its apps jiggling (and the one
         //   dragged) as tiles turned by the GPU;
-        // - a rename or a search with nothing found: the grid drawn on the CPU, as before.
+        // - a rename: the same layers, the band (with the field) recorded again;
+        // - a search with nothing found: no tiles, only the message, recorded for the GPU.
         let g = &self.grade;
         let band_now = slots.band_geo.is_some() || g.fold_anim.is_some();
-        let cpu_band = band_now && (g.rename.is_some() || self.searching());
-        let fold_gpu = band_now && !cpu_band && self.grade_band_at(&l, 1.0).is_some();
+        let fold_gpu = band_now && !self.searching() && self.grade_band_at(&l, 1.0).is_some();
         let empty_search = self.searching() && slots.main.iter().all(|s| s.0.is_none());
-        let tiles = !band_now && !empty_search && g.rename.is_none();
+        let tiles = !fold_gpu;
         self.grade.fold_gpu_on = fold_gpu;
         self.grade.jiggle_on = tiles;
         if fold_gpu {
             let mut k = std::collections::hash_map::DefaultHasher::new();
             (base, self.grade.folder, self.grade.page, self.grade.ver, sw, sh).hash(&mut k);
+            self.grade.rename.is_some().hash(&mut k);
             let key = k.finish();
             if self.grade.fold_gpu.as_ref().map(|f| f.key) != Some(key) {
                 self.grade.fold_gpu = self.build_fold_gpu(&l, key);
             }
             self.grade_build_band_parts(&l, &slots, &fside, sc);
+            // Renaming: the field (it changes with each letter and the caret's blink).
+            match (&self.grade.rename, slots.band_geo) {
+                (Some(r), Some(b)) => {
+                    let (_, _, tw, th) = self.grade_title_rect(&l, &b);
+                    let mut k = std::collections::hash_map::DefaultHasher::new();
+                    (base, r, caret, tw.to_bits()).hash(&mut k);
+                    let key = k.finish();
+                    if self.grade.rename_tex.as_ref().map(|t| t.0) != Some(key) {
+                        self.grade.rename_tex = glove_paint::chrome::gpu_canvas(tw, th, sc).map(|mut c| {
+                            draw_rename(&mut c, &self.fonts, &r.0, r.1, caret, (0.0, 0.0, tw, th));
+                            (key, to_tex(c))
+                        });
+                    }
+                }
+                _ => self.grade.rename_tex = None,
+            }
         } else {
             self.grade.fold_gpu = None;
+            self.grade.rename_tex = None;
             self.grade.band_parts.clear();
             self.grade.back_parts.clear();
         }
@@ -2006,19 +2029,13 @@ impl Glove {
         // 120 Hz…); the tick only keeps it going when no frame goes out.
         let g = &self.grade;
         let moving = g.edit || g.drag.is_some() || g.fold_anim.is_some() || g.easing || g.view_anim.is_some() || g.fview_anim.is_some();
-        // The grid on the CPU: each frame when something moves, else only when it changes.
-        if !fold_gpu && !tiles {
+        // A search with nothing found: the message, recorded for the GPU (no tiles under it).
+        if empty_search {
             let mut k = std::collections::hash_map::DefaultHasher::new();
-            (base, &self.grade.query, self.grade.folder, self.grade.page, self.grade.fpage, self.grade.selected, sw, sh, self.grade.ver, self.grade.fold.to_bits()).hash(&mut k);
-            (&self.grade.rename, caret && self.grade.rename.is_some()).hash(&mut k);
+            (base, sw, sh).hash(&mut k);
             let key = k.finish();
-            if moving || self.grade.grid_tex.as_ref().map(|t| t.0) != Some(key) {
-                // The grid on the CPU needs the CPU pictures of its tiles.
-                let mut items: Vec<Item> = slots.main.iter().filter_map(|s| s.0).collect();
-                items.extend(slots.band.iter().filter_map(|s| s.0.map(Item::App)));
-                items.extend(self.grade.drag.as_ref().map(|d| d.entry.item()));
-                self.grade_cpu_tiles(&items, &l, sc);
-                self.grade.grid_tex = self.draw_grade_grid(&l, &slots, caret).map(|c| (key, to_tex(c)));
+            if self.grade.grid_tex.as_ref().map(|t| t.0) != Some(key) {
+                self.grade.grid_tex = self.draw_empty_search(&l).map(|c| (key, to_tex(c)));
             }
         } else {
             self.grade.grid_tex = None;
@@ -2282,20 +2299,6 @@ impl Glove {
         }
     }
 
-    /// The CPU pictures of the tiles `items` (for the grid drawn on the CPU), the missing ones.
-    fn grade_cpu_tiles(&mut self, items: &[Item], l: &Layout, sc: f32) {
-        for it in items {
-            if !matches!(self.grade.tiles.get(it), Some((_, None))) {
-                continue;
-            }
-            let folder = self.grade_folder_of(*it);
-            let c = draw_tile(&self.fonts, l, &self.grade.apps, *it, folder, sc, tile_margin(l), false);
-            if let (Some(c), Some(e)) = (c, self.grade.tiles.get_mut(it)) {
-                e.1 = Some(c);
-            }
-        }
-    }
-
     fn grade_ensure_tile(&mut self, it: Item, l: &Layout, sc: f32, room: bool) -> bool {
         use std::hash::{Hash, Hasher};
         let folder = self.grade_folder_of(it);
@@ -2333,17 +2336,18 @@ impl Glove {
         let folder = self.folder_ref();
         // A faixa aberta de todo, com o bico acima.
         let mut body = glove_paint::chrome::gpu_canvas(w, b.full_h + NOTCH, sc)?;
-        let label = folder.map(|f| f.label()).unwrap_or_default();
+        // Renaming: no name (the field goes over it, a piece of its own).
+        let label = if self.grade.rename.is_some() { String::new() } else { folder.map(|f| f.label()).unwrap_or_default() };
         let at = Band { top: NOTCH, h: b.full_h, full_h: b.full_h, up: 0.0, split: NOTCH, notch_x: b.notch_x - ox, rows: b.rows, pages: b.pages };
         let title = self.grade_title_rect(l, &b);
         let title = (title.0 - ox, title.1 - b.top + NOTCH, title.2, title.3);
         // The apps go on top as tiles of their own (they slide between the folder's pages).
         draw_band(&mut body, f, l, &at, (0.0, 0.0), &label, None, false, title, true);
-        let mut bottom = Canvas::new(w, 10.0, sc)?;
+        let mut bottom = glove_paint::chrome::gpu_canvas(w, 10.0, sc)?;
         draw_band_bottom(&mut bottom, w, 10.0, 10.0);
-        let gl = glow();
-        let mut glow_c = Canvas::new(gl.w, gl.h, gl.scale)?;
-        glow_c.draw_canvas(gl, 0.0, 0.0);
+        // The blue glow: a radial shape, stretched by the GPU when it is drawn.
+        let mut glow_c = glove_paint::chrome::gpu_canvas(64.0, 64.0, 1.0)?;
+        draw_glow(&mut glow_c);
         Some(FoldGpu { key, rest: None, tile: None, body: to_tex(body), bottom: to_tex(bottom), glow: to_tex(glow_c) })
     }
 
@@ -2365,7 +2369,11 @@ impl Glove {
         let (ox, oy, w, h) = l.tex;
         let open = (b.h / b.full_h).clamp(0.0, 1.0);
         let dim = 1.0 - 0.78 * smooth(g.fold);
-        // Da frente para o fundo: brilhos, borda de baixo, faixa, pasta, página.
+        // Da frente para o fundo: campo de renomear, brilhos, borda de baixo, faixa, pasta, página.
+        if let (Some((_, t)), true) = (&g.rename_tex, b.h >= BAND_TITLE) {
+            let (tx, ty, _, _) = self.grade_title_rect(&l, &b);
+            out.push((FoldPart::Title, (tx, ty), None, (t.size.w as f32, t.size.h as f32), 1.0));
+        }
         let (gw, gh) = ((w * 0.6).min(820.0), 120.0 * open);
         if gh >= 1.0 {
             for (gx, gy) in [(b.notch_x, b.top), (ox + w / 2.0, b.top + b.h)] {
@@ -2401,72 +2409,16 @@ impl Glove {
         out
     }
 
-    fn draw_grade_grid(&self, l: &Layout, slots: &Slots, caret: bool) -> Option<Canvas> {
-        let g = &self.grade;
+    /// The message of a search with nothing found, over the grid's area (recorded for the
+    /// GPU of the compositor when it records its pieces).
+    fn draw_empty_search(&self, l: &Layout) -> Option<Canvas> {
         let f = &self.fonts;
         let sc = self.scale() as f32;
-        let (ox, oy, w, h) = l.tex;
-        let mut c = Canvas::new(w, h, sc)?;
-        let jiggle = |it: Item| -> f32 { jiggle_angle(g, it) };
-        let fold = smooth(g.fold);
-        let open = slots.band_geo.and(g.folder).map(Item::Folder);
-        let per = l.per_page();
-        let dragged = g.drag.as_ref().map(|d| d.entry.item());
-        let merge_at = g.drag.as_ref().and_then(|d| d.merge.map(|m| if m < d.gap { m } else { m + 1 }));
-
-        if self.searching() && slots.main.is_empty() {
-            let msg = tr!("Nenhum app encontrado");
-            let tw = f.measure(msg, 16.0, true);
-            shadowed(&mut c, f, msg, (w - tw) / 2.0, l.y - oy + l.rows as f32 * l.tile_h / 2.0, 16.0, true);
-        }
-        let place = |it: Item, tx: f32, ty: f32| -> (f32, f32) { if g.edit || g.drag.is_some() { g.pos.get(&it).copied().unwrap_or((tx, ty)) } else { (tx, ty) } };
-        for (k, (it, tx, ty)) in slots.main.iter().enumerate() {
-            let Some(it) = *it else { continue };
-            let (x, y) = place(it, *tx, *ty);
-            let (x, y) = (x - ox, y - oy);
-            let gi = g.page * per + k;
-            if g.selected == Some(gi) && !g.edit && open.is_none() {
-                c.fill(rrect(x + 6.0, y + 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 46)));
-            }
-            if merge_at == Some(gi) {
-                // Vai virar pasta: o quadro de vidro em volta do ícone.
-                let (ix, iy) = (x + (l.tile_w - l.icon) / 2.0, y + 10.0);
-                c.fill(rrect(ix - 10.0, iy - 10.0, l.icon + 20.0, l.icon + 20.0, l.icon * 0.26), &solid(rgba(225, 232, 245, 90)));
-                c.stroke(rrect(ix - 9.5, iy - 9.5, l.icon + 19.0, l.icon + 19.0, l.icon * 0.26), &solid(rgba(255, 255, 255, 160)), 1.0);
-            }
-            let dim = if open.is_some_and(|o| o != it) { 1.0 - 0.78 * fold } else { 1.0 };
-            if let Some((_, Some(tile))) = g.tiles.get(&it) {
-                blit(&mut c, tile, l, x, y, jiggle(it), 1.0, dim);
-            }
-        }
-        // A faixa da pasta aberta.
-        if let Some(b) = slots.band_geo {
-            let label = self.folder_ref().map(|f| f.label()).unwrap_or_default();
-            let title = self.grade_title_rect(l, &b);
-            draw_band(&mut c, f, l, &b, (ox, oy), &label, g.rename.as_ref(), caret, title, false);
-            let s = c.scale;
-            let (top, bot) = (b.top - oy, b.top - oy + b.h);
-            c.set_clip(Some([0, (top * s).floor() as i32, (w * s).ceil() as i32, (bot * s).ceil() as i32]));
-            for (a, tx, ty) in &slots.band {
-                let Some(a) = *a else { continue };
-                let it = Item::App(a);
-                let (x, y) = place(it, *tx, *ty);
-                let j = g.fpage * FOLDER_PER + slots.band.iter().position(|s| s.0 == Some(a)).unwrap_or(0);
-                if g.selected == Some(j) && !g.edit {
-                    c.fill(rrect(x - ox + 6.0, y - oy + 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 40)));
-                }
-                if let Some((_, Some(tile))) = g.tiles.get(&it) {
-                    blit(&mut c, tile, l, x - ox, y - oy, jiggle(it), 1.0, 1.0);
-                }
-            }
-            c.set_clip(None);
-        }
-        // O arrastado, por cima de tudo, um pouco maior.
-        if let (Some(d), Some(it)) = (&g.drag, dragged) {
-            if let Some((_, Some(tile))) = g.tiles.get(&it) {
-                blit(&mut c, tile, l, d.pos.0 - d.grab.0 - ox, d.pos.1 - d.grab.1 - oy, 0.0, 1.12, 0.92);
-            }
-        }
+        let (_, oy, w, h) = l.tex;
+        let mut c = glove_paint::chrome::gpu_canvas(w, h, sc)?;
+        let msg = tr!("Nenhum app encontrado");
+        let tw = f.measure(msg, 16.0, true);
+        shadowed(&mut c, f, msg, (w - tw) / 2.0, l.y - oy + l.rows as f32 * l.tile_h / 2.0, 16.0, true);
         Some(c)
     }
 }
@@ -2627,25 +2579,6 @@ fn set_cand(d: &mut Drag, c: Option<Cand>, now: Instant) {
 }
 
 /// Compõe um ladrilho pronto, girando em volta do ícone (balanço) e aumentando.
-#[allow(clippy::too_many_arguments)]
-fn blit(c: &mut Canvas, tile: &Canvas, l: &Layout, x: f32, y: f32, angle: f32, zoom: f32, opacity: f32) {
-    if opacity <= 0.01 {
-        return;
-    }
-    let s = c.scale;
-    // The tile has the margin around it (`tile_margin`).
-    let m = tile_margin(l);
-    let (x, y) = (x - m, y - m);
-    let (cx, cy) = ((m + l.tile_w / 2.0) * s, (m + 10.0 + l.icon / 2.0) * s);
-    let mut t = Transform::from_translate((x * s).round(), (y * s).round());
-    let turned = angle != 0.0 || zoom != 1.0;
-    if turned {
-        t = t.pre_concat(Transform::from_translate(cx, cy)).pre_concat(Transform::from_rotate(angle)).pre_concat(Transform::from_scale(zoom, zoom)).pre_concat(Transform::from_translate(-cx, -cy));
-    }
-    let quality = if turned { FilterQuality::Bilinear } else { FilterQuality::Nearest };
-    c.draw_pixmap_t(tile.pm.as_ref(), &PixmapPaint { opacity, quality, ..Default::default() }, t);
-}
-
 fn shadowed(c: &mut Canvas, f: &Fonts, t: &str, x: f32, y: f32, px: f32, bold: bool) {
     f.draw(c, t, x, y + 1.0, px, bold, rgba(0, 0, 0, 170));
     f.draw(c, t, x, y, px, bold, rgba(255, 255, 255, 255));
@@ -2743,6 +2676,24 @@ fn linen_tiles(c: &mut Canvas, top: f32, bot: f32) {
     c.set_clip(old);
 }
 
+/// The field of a folder being renamed: white, the text chosen (fresh) or with the caret.
+fn draw_rename(c: &mut Canvas, f: &Fonts, text: &str, fresh: bool, caret: bool, (tx, ty, tw, th): (f32, f32, f32, f32)) {
+    let px = 13.0;
+    c.fill(rrect(tx, ty, tw, th, 4.0), &solid(rgba(250, 250, 252, 255)));
+    c.stroke(rrect(tx + 0.5, ty + 0.5, tw - 1.0, th - 1.0, 4.0), &solid(rgba(80, 140, 230, 255)), 1.0);
+    let tw2 = f.measure(text, px, true);
+    if fresh && !text.is_empty() {
+        c.fill_rect(tx + 9.0, ty + 4.0, tw2 + 2.0, th - 8.0, &solid(rgba(170, 205, 255, 255)));
+    }
+    f.draw(c, text, tx + 10.0, ty + 17.0, px, true, rgba(20, 20, 24, 255));
+    if caret && !fresh {
+        c.fill_rect((tx + 10.0 + tw2 + 1.0).round(), ty + 5.0, 1.0, th - 10.0, &solid(rgba(20, 20, 24, 255)));
+    }
+}
+
+/// The cloth's mean color (what the beak is filled with on the GPU).
+const LINEN_MEAN: (u8, u8, u8) = (55, 56, 59);
+
 fn linen() -> &'static Pixmap {
     static P: OnceLock<Pixmap> = OnceLock::new();
     P.get_or_init(|| {
@@ -2760,22 +2711,10 @@ fn linen() -> &'static Pixmap {
     })
 }
 
-/// O brilho azul das bordas da faixa (esticado ao desenhar).
-fn glow() -> &'static Canvas {
-    static G: OnceLock<GlowCanvas> = OnceLock::new();
-    &G.get_or_init(|| {
-        let mut c = Canvas::new(64.0, 64.0, 1.0).expect("brilho");
-        c.fill(circle(32.0, 32.0, 32.0), &radial(32.0, 32.0, 32.0, &[(0.0, rgba(60, 200, 255, 230)), (0.4, rgba(0, 130, 235, 120)), (1.0, rgba(0, 60, 170, 0))]));
-        GlowCanvas(c)
-    })
-    .0
+/// O brilho azul das bordas da faixa (esticado ao desenhar), 64×64.
+fn draw_glow(c: &mut Canvas) {
+    c.fill(circle(32.0, 32.0, 32.0), &radial(32.0, 32.0, 32.0, &[(0.0, rgba(60, 200, 255, 230)), (0.4, rgba(0, 130, 235, 120)), (1.0, rgba(0, 60, 170, 0))]));
 }
-
-/// O Canvas só é lido depois de pronto (a imagem não muda).
-struct GlowCanvas(Canvas);
-// SAFETY: o Canvas guardado é feito uma vez e depois só lido.
-unsafe impl Sync for GlowCanvas {}
-unsafe impl Send for GlowCanvas {}
 
 /// A faixa da pasta aberta: tecido escuro com o bico apontando para a pasta, os
 /// brilhos azuis nas bordas e o nome (ou o campo de renomear) no canto.
@@ -2787,17 +2726,6 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
     let w = c.w;
     let (top, bot) = (b.top - oy, b.top - oy + b.h);
     let nx = b.notch_x - ox;
-    let open = (b.h / b.full_h).clamp(0.0, 1.0);
-    // Brilhos: em cima, saindo do bico; embaixo, na borda de baixo.
-    let g = glow();
-    let (gw, gh) = ((w * 0.6).min(820.0), 120.0 * open);
-    for (gx, gy) in [(nx, top), (w / 2.0, bot)] {
-        if gh < 1.0 || gpu {
-            break;
-        }
-        let t = Transform::from_translate(((gx - gw / 2.0) * s).round(), ((gy - gh / 2.0) * s).round()).pre_scale(gw * s / 64.0, gh * s / 64.0);
-        c.draw_pixmap_t(g.pm.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, opacity: open, ..Default::default() }, t);
-    }
     // O tecido, com o bico. On the GPU path (a fresh canvas of its own) the full-width body
     // goes as rows copied from the cloth (no sampling: the cloth is opaque and lies 1:1 on
     // the device pixels), and only the beak as a shape.
@@ -2805,12 +2733,14 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
     let pattern = tiny_skia::Pattern::new(linen().as_ref(), tiny_skia::SpreadMode::Repeat, FilterQuality::Nearest, 1.0, Transform::from_scale(1.0 / s, 1.0 / s));
     let paint = tiny_skia::Paint { shader: pattern, anti_alias: true, ..Default::default() };
     let mut pb = PathBuilder::new();
-    if gpu && c.gpu_on() {
-        // Recorded for the GPU: the cloth's tile kept by the GPU and repeated (no pixels).
+    let on_gpu = gpu && c.gpu_on();
+    if on_gpu {
+        // Recorded for the GPU: the cloth's tile kept by the GPU and repeated (no pixels),
+        // the beak a triangle of the cloth's own color filled by the GPU.
         linen_tiles(c, top, bot);
-        pb.move_to(nx - notch, top + 0.5);
-        pb.line_to(nx, top - notch);
-        pb.line_to(nx + notch, top + 0.5);
+        let t = [(nx - notch, top + 0.5), (nx, top - notch), (nx + notch, top + 0.5)];
+        let u = [(nx - notch, top + 0.5), (nx, top + 0.5), (nx + notch, top + 0.5)];
+        c.fill_strip(&t, &u, None, &solid(rgba(LINEN_MEAN.0, LINEN_MEAN.1, LINEN_MEAN.2, 255)));
     } else if gpu {
         linen_rows(&mut c.pm, (top * s).round(), (bot * s).round());
         pb.move_to(nx - notch, top + 0.5);
@@ -2826,20 +2756,36 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
         pb.line_to(0.0, bot);
     }
     pb.close();
-    c.fill(pb.finish(), &paint);
+    if !on_gpu {
+        c.fill(pb.finish(), &paint);
+    }
     // Sombra de dentro, em cima e embaixo, e as linhas claras das bordas.
     let sh = 10.0_f32.min(b.h / 2.0);
     c.fill_rect(0.0, top, w, sh, &vgrad(top, top + sh, &[(0.0, rgba(0, 0, 0, 110)), (1.0, rgba(0, 0, 0, 0))]));
     if !gpu {
         draw_band_bottom(c, w, bot, sh);
     }
-    let mut pb = PathBuilder::new();
-    pb.move_to(0.0, top + 0.5);
-    pb.line_to(nx - notch, top + 0.5);
-    pb.line_to(nx, top - notch + 0.5);
-    pb.line_to(nx + notch, top + 0.5);
-    pb.line_to(w, top + 0.5);
-    c.stroke(pb.finish(), &solid(rgba(255, 255, 255, 60)), 1.0);
+    let edge = rgba(255, 255, 255, 60);
+    if on_gpu {
+        // The light line along the top and up the beak: two lines and two thin strips.
+        c.fill_rect(0.0, top, (nx - notch).max(0.0), 1.0, &solid(edge));
+        c.fill_rect(nx + notch, top, (w - nx - notch).max(0.0), 1.0, &solid(edge));
+        let d = std::f32::consts::SQRT_2 / 2.0;
+        let up = [(nx - notch, top + 0.5 - d), (nx, top - notch + 0.5 - d)];
+        let dn = [(nx - notch, top + 0.5 + d), (nx, top - notch + 0.5 + d)];
+        c.fill_strip(&up, &dn, None, &solid(edge));
+        let up = [(nx, top - notch + 0.5 - d), (nx + notch, top + 0.5 - d)];
+        let dn = [(nx, top - notch + 0.5 + d), (nx + notch, top + 0.5 + d)];
+        c.fill_strip(&up, &dn, None, &solid(edge));
+    } else {
+        let mut pb = PathBuilder::new();
+        pb.move_to(0.0, top + 0.5);
+        pb.line_to(nx - notch, top + 0.5);
+        pb.line_to(nx, top - notch + 0.5);
+        pb.line_to(nx + notch, top + 0.5);
+        pb.line_to(w, top + 0.5);
+        c.stroke(pb.finish(), &solid(edge), 1.0);
+    }
     if b.h < BAND_TITLE {
         return;
     }
@@ -2847,18 +2793,7 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
     let (tx, ty, tw, th) = (title.0 - ox, title.1 - oy, title.2, title.3);
     let px = 13.0;
     match rename {
-        Some((text, fresh)) => {
-            c.fill(rrect(tx, ty, tw, th, 4.0), &solid(rgba(250, 250, 252, 255)));
-            c.stroke(rrect(tx + 0.5, ty + 0.5, tw - 1.0, th - 1.0, 4.0), &solid(rgba(80, 140, 230, 255)), 1.0);
-            let tw2 = f.measure(text, px, true);
-            if *fresh && !text.is_empty() {
-                c.fill_rect(tx + 9.0, ty + 4.0, tw2 + 2.0, th - 8.0, &solid(rgba(170, 205, 255, 255)));
-            }
-            f.draw(c, text, tx + 10.0, ty + 17.0, px, true, rgba(20, 20, 24, 255));
-            if caret && !*fresh {
-                c.fill_rect((tx + 10.0 + tw2 + 1.0).round(), ty + 5.0, 1.0, th - 10.0, &solid(rgba(20, 20, 24, 255)));
-            }
-        }
+        Some((text, fresh)) => draw_rename(c, f, text, *fresh, caret, (tx, ty, tw, th)),
         None => {
             let lw = f.measure(label, px, true);
             c.fill(rrect(tx, ty, lw + 20.0, th, th / 2.0), &solid(rgba(0, 0, 0, 60)));
@@ -2876,7 +2811,7 @@ fn draw_band_bottom(c: &mut Canvas, w: f32, bot: f32, sh: f32) {
 
 fn draw_field(f: &Fonts, query: &str, caret: bool, sc: f32) -> Option<Canvas> {
     let (w, h) = (FIELD_W, FIELD_H);
-    let mut c = Canvas::new(w, h, sc)?;
+    let mut c = glove_paint::chrome::gpu_canvas(w, h, sc)?;
     let r = h / 2.0;
     c.fill(rrect(0.5, 0.5, w - 1.0, h - 1.0, r), &vgrad(0.0, h, &[(0.0, rgba(255, 255, 255, 60)), (1.0, rgba(255, 255, 255, 34))]));
     c.stroke(rrect(0.5, 0.5, w - 1.0, h - 1.0, r), &solid(rgba(255, 255, 255, 120)), 1.0);
@@ -2969,6 +2904,53 @@ mod tests {
 
     fn app(name: &str, utility: bool) -> App {
         App { name: name.into(), keywords: String::new(), exec: name.to_lowercase(), icon: Icon::Window, glove_id: None, utility }
+    }
+
+    /// The Launchpad's pieces go to the GPU as shapes, meshes, letters and kept pictures:
+    /// nothing painted on the CPU (the band with its name and with the rename field, its
+    /// bottom edge and glow, the search field, the dots, a tile and the empty search).
+    #[test]
+    fn launchpad_pieces_are_gpu() {
+        use glove_paint::gpu::GCmd;
+        let Some(f) = Fonts::load_system() else { return };
+        let l = Layout::new(Rectangle::new((0, 0).into(), (1280, 800).into()));
+        let apps = vec![app("Alfa", false), app("Beta", false)];
+        let folder = Folder { id: 1, name: Some("Utilitários".into()), apps: vec![0, 1], utilities: false };
+        for sc in [1.0, 1.25, 2.0] {
+            let (_, _, w, _) = l.tex;
+            let b = Band { top: NOTCH, h: 300.0, full_h: 300.0, up: 0.0, split: NOTCH, notch_x: 200.0, rows: 1, pages: 1 };
+            let title = (24.0, NOTCH + 8.0, 160.0, 24.0);
+            glove_paint::chrome::set_chrome_gpu(true);
+            let mut pieces: Vec<(&str, Canvas)> = Vec::new();
+            for (name, rename) in [("band", None), ("band+rename", Some(("Nova".to_string(), false))), ("band+fresh", Some(("Nova".to_string(), true)))] {
+                let mut c = glove_paint::chrome::gpu_canvas(w, 300.0 + NOTCH, sc).unwrap();
+                draw_band(&mut c, &f, &l, &b, (0.0, 0.0), "Utilitários", rename.as_ref(), true, title, true);
+                pieces.push((name, c));
+            }
+            let mut c = glove_paint::chrome::gpu_canvas(w, 10.0, sc).unwrap();
+            draw_band_bottom(&mut c, w, 10.0, 10.0);
+            pieces.push(("bottom", c));
+            for (name, fresh) in [("rename", false), ("rename+fresh", true)] {
+                let mut c = glove_paint::chrome::gpu_canvas(160.0, 24.0, sc).unwrap();
+                draw_rename(&mut c, &f, "Nova", fresh, true, (0.0, 0.0, 160.0, 24.0));
+                pieces.push((name, c));
+            }
+            let mut c = glove_paint::chrome::gpu_canvas(64.0, 64.0, 1.0).unwrap();
+            draw_glow(&mut c);
+            pieces.push(("glow", c));
+            pieces.push(("field", draw_field(&f, "", true, sc).unwrap()));
+            pieces.push(("field+query", draw_field(&f, "term", true, sc).unwrap()));
+            pieces.push(("dots", dots_canvas(3, 1, 1.0, sc).unwrap()));
+            pieces.push(("app", draw_tile(&f, &l, &apps, Item::App(0), None, sc, tile_margin(&l), true).unwrap()));
+            pieces.push(("folder", draw_tile(&f, &l, &apps, Item::Folder(1), Some(&folder), sc, tile_margin(&l), true).unwrap()));
+            glove_paint::chrome::set_chrome_gpu(false);
+            for (name, mut c) in pieces {
+                let cmds = c.take_gpu();
+                let images: usize = cmds.iter().filter_map(|c| match c { GCmd::Image { w, h, .. } => Some((*w * *h) as usize), _ => None }).sum();
+                assert!(!cmds.is_empty(), "{name} at {sc}: recorded");
+                assert_eq!(images, 0, "{name} at {sc}: nothing painted on the CPU");
+            }
+        }
     }
 
     #[test]
