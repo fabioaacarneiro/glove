@@ -521,7 +521,7 @@ fn draw_bubble(f: &glove_paint::font::Fonts, a: &Aviso, sc: f32) -> Option<Canva
     let text_x = 58.0;
     let body = wrap(f, &a.body, 12.0, w - text_x - 14.0, 3);
     let h = (18.0 + 18.0 + body.len() as f32 * 15.0 + 12.0).max(64.0);
-    let mut c = Canvas::new(w, h, sc)?;
+    let mut c = glove_paint::chrome::gpu_canvas(w, h, sc)?;
     c.fill(rrect(0.0, 0.0, w, h, 10.0), &solid(rgba(18, 18, 22, 215)));
     c.stroke(rrect(0.5, 0.5, w - 1.0, h - 1.0, 10.0), &solid(rgba(255, 255, 255, if a.urgency >= 2 { 140 } else { 50 })), 1.0);
     // Brilho de vidro em cima.
@@ -547,7 +547,7 @@ fn draw_bubble(f: &glove_paint::font::Fonts, a: &Aviso, sc: f32) -> Option<Canva
 /// A central: cabeçalho (Não perturbe, Limpar) e os avisos, os mais novos em cima.
 fn draw_center(f: &glove_paint::font::Fonts, rows: &[&Aviso], quiet: bool, total: usize, h: f32, sc: f32) -> Option<Canvas> {
     let w = CENTER_W;
-    let mut c = Canvas::new(w, h, sc)?;
+    let mut c = glove_paint::chrome::gpu_canvas(w, h, sc)?;
     let _style = glove_paint::draw::PanelStyle::begin(&mut c);
     c.fill(rrect4(0.0, 0.0, w, h, [0.0, 0.0, 8.0, 8.0]), &solid(rgba(245, 245, 247, 255)));
     c.stroke(rrect4(0.5, -0.5, w - 1.0, h, [0.0, 0.0, 8.0, 8.0]), &solid(rgba(0, 0, 0, 70)), 1.0);

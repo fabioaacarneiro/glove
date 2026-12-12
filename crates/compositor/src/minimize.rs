@@ -201,7 +201,7 @@ impl Glove {
             self.badges.push(e);
             return Some(t);
         }
-        let mut c = glove_paint::draw::Canvas::new(size, size, sc)?;
+        let mut c = glove_paint::chrome::gpu_canvas(size, size, sc)?;
         glove_paint::icons::draw(&mut c, &self.fonts, icon, 0.0, 0.0, size, None);
         let t = Rc::new(to_tex(c));
         // A ampliação do Dock muda o tamanho a cada quadro: no máximo BADGES selos guardados.

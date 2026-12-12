@@ -2126,7 +2126,7 @@ impl Glove {
     fn grade_ensure_highlight(&mut self, l: &Layout, sc: f32) {
         let key = (l.tile_w.to_bits() as u64) << 32 | l.tile_h.to_bits() as u64 ^ sc.to_bits() as u64;
         if self.grade.highlight_tex.as_ref().map(|t| t.0) != Some(key) {
-            self.grade.highlight_tex = Canvas::new(l.tile_w, l.tile_h, sc).map(|mut c| {
+            self.grade.highlight_tex = glove_paint::chrome::gpu_canvas(l.tile_w, l.tile_h, sc).map(|mut c| {
                 c.fill(rrect(6.0, 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 46)));
                 (key, to_tex(c))
             });
@@ -2411,7 +2411,7 @@ impl Glove {
 
 /// The dots of `pages` pages (the current one lit), with the opacity `a`.
 fn dots_canvas(pages: usize, page: usize, a: f32, sc: f32) -> Option<Canvas> {
-    let mut c = Canvas::new((pages as f32 - 1.0) * 18.0 + 16.0, 16.0, sc)?;
+    let mut c = glove_paint::chrome::gpu_canvas((pages as f32 - 1.0) * 18.0 + 16.0, 16.0, sc)?;
     for p in 0..pages {
         let al = if p == page { 240.0 } else { 90.0 } * a;
         c.fill(circle(8.0 + p as f32 * 18.0, 8.0, 3.5), &solid(rgba(255, 255, 255, al as u8)));
@@ -2506,7 +2506,7 @@ impl Glove {
         let key = k.finish();
         if merge_pos.is_some() && self.grade.merge_tex.as_ref().map(|t| t.0) != Some(key) {
             let s = l.icon + 20.0;
-            self.grade.merge_tex = Canvas::new(s, s, sc).map(|mut c| {
+            self.grade.merge_tex = glove_paint::chrome::gpu_canvas(s, s, sc).map(|mut c| {
                 c.fill(rrect(0.0, 0.0, s, s, l.icon * 0.26), &solid(rgba(225, 232, 245, 90)));
                 c.stroke(rrect(0.5, 0.5, s - 1.0, s - 1.0, l.icon * 0.26), &solid(rgba(255, 255, 255, 160)), 1.0);
                 (key, to_tex(c))

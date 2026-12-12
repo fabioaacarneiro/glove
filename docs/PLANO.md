@@ -2159,6 +2159,12 @@ Editor), não o Dock. A ordem passou a ser esta:
     o relógio só segura a animação quando nenhum quadro sai) e o aviso some pela opacidade
     da placa. Na sessão oculta o modo de edição saiu de ~30 fps (preso ao relógio) para o
     limite da placa emulada. `GLOVE_WINIT_SIZE=1920x1080` muda o tamanho da janela de teste.
+  - [x] Todas as peças do compositor pela placa (Glove OS 0.15.96, pedido de 11/12/2026): Dock,
+    ícones da mesa, seleção, Exposé, alternadores, Forçar Encerrar, Central de Controle, avisos
+    (volume, brilho, notificações), bloqueio, telas de saída, mesas, pilhas, Launchpad (destaque,
+    bolinhas) e widgets do Painel gravados como lista (`chrome::gpu_canvas`). Ficam na CPU os
+    cursores e o que lê os próprios pixels (recortes, miniaturas, papel de parede, protetor).
+    Próximo: as imagens dentro das listas (ícones) e os ponteiros do relógio girados na placa.
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)

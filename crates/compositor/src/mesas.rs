@@ -277,7 +277,7 @@ fn draw_hud(f: &glove_paint::font::Fonts, cur: usize, n: usize, ratio: f32, sc: 
     let pad = 18.0;
     let w = pad * 2.0 + n as f32 * cw + (n as f32 - 1.0) * gap;
     let h = pad + ch + 34.0;
-    let mut c = Canvas::new(w, h, sc)?;
+    let mut c = glove_paint::chrome::gpu_canvas(w, h, sc)?;
     c.fill(rrect(0.0, 0.0, w, h, 16.0), &solid(rgba(20, 22, 28, 175)));
     for i in 0..n {
         let x = pad + i as f32 * (cw + gap);
