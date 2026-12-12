@@ -2283,3 +2283,14 @@ configuração anterior e a devolve ao ser desligada.
 - [ ] 29.6 Teste com GIMP, Inkscape, LibreOffice (VCL gtk3/qt), Kate, Dolphin, um app libadwaita
   (no computador do usuário, depois de publicado).
 
+
+## Fase 30 — Glove System: o Glove assumindo partes do sistema (pedido de 12/12/2026; só a arquitetura)
+
+O roteiro fica em `openspec/ROADMAP-GLOVE-OS.md` (changes `01` a `06` em `openspec/changes/`), e a referência
+da arquitetura em `docs/ARCHITECTURE.md`. Uma etapa por vez, só quando pedida.
+
+- [x] 30.0 Arquitetura e inventário (change `01-define-glove-system-architecture`): quem é o dono de cada função
+  hoje, contratos do Glove, decisões D1–D8, políticas, riscos R1–R12 e ajustes propostos à ordem do roteiro.
+- [ ] 30.1 Consolidação antes do init (proposta na §11 do documento; não aprovada): privilégio por polkit,
+  um caminho só de login, logs no journald, sessão como unidades de usuário do systemd.
+- [ ] 30.2–30.6 `glove-init`, `glove-boot`, `glove-device`, `glove-packages`, `glove-coreutils` — não iniciados.
