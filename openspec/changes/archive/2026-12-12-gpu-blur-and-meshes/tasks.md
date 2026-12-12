@@ -1,0 +1,7 @@
+- [x] 1. Blur program in the painter and `gpuchrome::blur` (halving + gaussian, textures on the GPU)
+- [x] 2. `Tex::blurred` / `BlurJob`, `Tex::gl_texture`; CPU fallback with the same look
+- [x] 3. Lock, Launchpad and login screen backgrounds blurred by the GPU
+- [x] 4. Launchpad cloth as a repeated GPU tile; the folder body recorded
+- [x] 5. `fill_strip` meshes with smoothed edges; "waves" saver and wallpaper
+- [x] 6. `render_part_gpu`: drawn wallpapers recorded for the GPU
+- [x] 7. Checks: glove-paint tests (savers with no CPU picture), `shape_check` GL×CPU, hidden session in light and dark, audit and measurements

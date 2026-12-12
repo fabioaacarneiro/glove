@@ -684,11 +684,11 @@ impl Glove {
         let faltam: Vec<String> = self.space.outputs().map(|o| o.name()).filter(|n| !self.lock.as_ref().is_some_and(|l| l.bg.contains_key(n))).collect();
         for n in faltam {
             let dim = if self.lock.as_ref().is_some_and(|l| l.modern) { 0.15 } else { 0.05 };
-            let bg = self.blurred_of(&n, dim).and_then(|(pm, size)| {
+            let bg = self.blurred_gpu(&n, dim).or_else(|| self.blurred_of(&n, dim).and_then(|(pm, size)| {
                 let mut c = glove_paint::draw::Canvas::new(pm.width() as f32, pm.height() as f32, 1.0)?;
                 c.pm = pm;
                 Some((to_tex(c), size))
-            });
+            }));
             if let (Some(l), Some(bg)) = (&mut self.lock, bg) {
                 l.bg.insert(n, bg);
             }

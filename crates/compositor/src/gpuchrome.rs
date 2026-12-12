@@ -36,7 +36,7 @@ pub fn apply(cpu_drawing: bool) {
 
 /// Draws `cmds` (a picture of `px` pixels) into a new texture. `None`: it could not (the
 /// caller plays the list on the CPU and sends the pixels).
-pub fn render(renderer: &mut GlesRenderer, cmds: &[GCmd], px: (i32, i32)) -> Option<TextureBuffer<GlesTexture>> {
+pub fn render(renderer: &mut GlesRenderer, cmds: &[GCmd], px: (i32, i32)) -> Option<(TextureBuffer<GlesTexture>, GlesTexture)> {
     let (w, h) = (px.0.max(1), px.1.max(1));
     let size = Size::<i32, Buffer>::from((w, h));
     let ctx = renderer.egl_context().get_context_handle() as usize;
@@ -89,5 +89,67 @@ pub fn render(renderer: &mut GlesRenderer, cmds: &[GCmd], px: (i32, i32)) -> Opt
         glove_paint::chrome::set_chrome_gpu(false);
         return None;
     }
-    Some(TextureBuffer::from_texture(renderer, tex, 1, Transform::Normal, None))
+    Some((TextureBuffer::from_texture(renderer, tex.clone(), 1, Transform::Normal, None), tex))
+}
+
+/// Runs `f` with this context's painter (made the first time); `None`: no GLES (or an
+/// emulated GPU, refused).
+fn with_painter<T>(ctx: usize, f: impl FnOnce(&mut Painter) -> T) -> Option<T> {
+    PAINTERS.with(|p| {
+        let mut p = p.borrow_mut();
+        let painter = p.entry(ctx).or_insert_with(|| {
+            let mut pt = Painter::load(|_| std::ptr::null());
+            if let Some(pt) = &mut pt {
+                pt.reject_software = true;
+            }
+            pt
+        });
+        painter.as_mut().map(f)
+    })
+}
+
+/// One pass of a blur into a new texture of `out` pixels.
+fn blur_pass(renderer: &mut GlesRenderer, src: &GlesTexture, src_px: (i32, i32), out: (i32, i32), step: glove_paint::gl::BlurStep) -> Option<GlesTexture> {
+    let ctx = renderer.egl_context().get_context_handle() as usize;
+    let mut tex: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, Size::<i32, Buffer>::from(out)).ok()?;
+    let id = src.tex_id();
+    let ok = {
+        let mut fb = renderer.bind(&mut tex).ok()?;
+        let mut frame = renderer.render(&mut fb, out.into(), Transform::Normal).ok()?;
+        let ok = frame
+            .with_context(|_| {
+                with_painter(ctx, |p| {
+                    let ok = unsafe { p.blur_pass(id, src_px.0, src_px.1, out.0, out.1, step) };
+                    unsafe { p.restore() };
+                    ok
+                })
+                .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        let _ = frame.finish();
+        ok
+    };
+    ok.then_some(tex)
+}
+
+/// The picture of `src` (`src_px` pixels) blurred by the GPU into `out` pixels: halved
+/// step by step down to the size, then the gaussian (`sigma` pixels of `out`) across and
+/// down, darkened by `dim`. `None`: the GPU could not (the caller blurs on the CPU).
+pub fn blur(renderer: &mut GlesRenderer, src: &GlesTexture, src_px: (i32, i32), out: (i32, i32), sigma: f32, dim: f32) -> Option<GlesTexture> {
+    use glove_paint::gl::BlurStep;
+    let out = (out.0.max(1), out.1.max(1));
+    let mut cur = src.clone();
+    let mut px = src_px;
+    while px.0 > out.0 * 2 || px.1 > out.1 * 2 {
+        let next = ((px.0 / 2).max(out.0), (px.1 / 2).max(out.1));
+        cur = blur_pass(renderer, &cur, px, next, BlurStep::Down)?;
+        px = next;
+    }
+    if px != out {
+        cur = blur_pass(renderer, &cur, px, out, BlurStep::Down)?;
+    }
+    let across = blur_pass(renderer, &cur, out, out, BlurStep::Across(sigma))?;
+    let done = blur_pass(renderer, &across, out, out, BlurStep::Down2(sigma, dim));
+    tracing::debug!("desfoque pela GPU: {src_px:?} → {out:?} ok={}", done.is_some());
+    done
 }

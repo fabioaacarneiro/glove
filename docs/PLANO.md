@@ -2182,6 +2182,12 @@ Editor), não o Dock. A ordem passou a ser esta:
     captura, painéis do bloqueio e da abertura Moderna e protetor de tela pela placa (protetor
     aurora: ~22,6 → ~0,7 ms de preparo por quadro). Ficam na CPU, fora do quadro, só o ajuste do
     papel de parede, os desfoques e as curvas livres do protetor "ondas".
+  - [x] Desfoques e malhas pela placa (Glove OS 0.15.101): bloqueio, tela de login e fundo do
+    Launchpad desfocados pela GPU (redução em etapas + gaussiano), o tecido da pasta como azulejo
+    guardado pela placa, as faixas do protetor e do papel "ondas" como malhas com borda suavizada
+    e os papéis desenhados por código gravados para a GPU (protetor "ondas": ~9,2 → ~0,8 ms por
+    quadro; abrir o bloqueio: pior quadro ~18,5 → ~7 ms). Na CPU fica só abrir a imagem do papel
+    e ajustá-la à tela, numa linha de execução própria.
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)

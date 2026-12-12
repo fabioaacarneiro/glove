@@ -53,6 +53,26 @@ pub struct Tex {
     /// A picture that changes every frame (the animated wallpaper): its GPU texture is kept
     /// and each new frame goes into it, instead of a new texture each frame.
     live: Option<RefCell<Live>>,
+    /// The GPU texture itself (to be read by another one: the blurred backgrounds).
+    raw: RefCell<Option<GlesTexture>>,
+    /// To be made by the GPU at the upload: a blurred picture.
+    blur: RefCell<Option<BlurJob>>,
+}
+
+/// What a blurred texture is made of.
+pub enum BlurSrc {
+    /// A texture already on the GPU (the wallpaper of a screen), of these pixels.
+    Gpu(GlesTexture, (i32, i32)),
+    /// A picture still on the CPU (sent once, then blurred by the GPU).
+    Pixels(glove_paint::Pixmap),
+}
+
+/// A blur for the GPU: the source, the gaussian (`sigma`, in pixels of the result) and how
+/// much darker (`dim`, 0 to 1).
+pub struct BlurJob {
+    pub src: BlurSrc,
+    pub sigma: f32,
+    pub dim: f32,
 }
 
 /// The pixels of the next frame of a live texture and the GPU texture they go into.
@@ -68,13 +88,52 @@ impl Tex {
     /// Envia para a GPU (se ainda não foi) e devolve a textura.
     /// Still to be sent to the GPU (drawn on the CPU or recorded, not uploaded yet).
     pub fn needs_upload(&self) -> bool {
-        self.pending.borrow().is_some() || self.cmds.borrow().is_some()
+        self.pending.borrow().is_some() || self.cmds.borrow().is_some() || self.blur.borrow().is_some()
+    }
+
+    /// A picture blurred by the GPU (at the upload) of `px` pixels, shown at `size`. Without
+    /// the GPU, a picture on the CPU is blurred there instead.
+    pub fn blurred(job: BlurJob, px: (i32, i32), size: Size<i32, Logical>) -> Tex {
+        Tex { pending: RefCell::new(None), cmds: RefCell::new(None), gpu: RefCell::new(None), size, px, live: None, raw: RefCell::new(None), blur: RefCell::new(Some(job)) }
+    }
+
+    /// The texture on the GPU (after the upload).
+    pub fn gl_texture(&self) -> Option<GlesTexture> {
+        if let Some(l) = &self.live {
+            if let Some(t) = &l.borrow().texture {
+                return Some(t.clone());
+            }
+        }
+        self.raw.borrow().clone()
     }
 
     pub fn upload(&self, renderer: &mut GlesRenderer) -> Option<TextureBuffer<GlesTexture>> {
+        if let Some(job) = self.blur.borrow_mut().take() {
+            use smithay::backend::renderer::ImportMem;
+            let src = match &job.src {
+                BlurSrc::Gpu(t, px) => Some((t.clone(), *px)),
+                BlurSrc::Pixels(pm) => renderer.import_memory(pm.data(), Fourcc::Abgr8888, (pm.width() as i32, pm.height() as i32).into(), false).ok().map(|t| (t, (pm.width() as i32, pm.height() as i32))),
+            };
+            match src.and_then(|(t, px)| crate::gpuchrome::blur(renderer, &t, px, self.px, job.sigma, job.dim)) {
+                Some(t) => {
+                    *self.gpu.borrow_mut() = Some(TextureBuffer::from_texture(renderer, t.clone(), 1, Transform::Normal, None));
+                    *self.raw.borrow_mut() = Some(t);
+                }
+                None => {
+                    // The GPU could not: a picture on the CPU is blurred there.
+                    if let BlurSrc::Pixels(pm) = job.src {
+                        tracing::info!("desfoque: pela CPU");
+                        *self.pending.borrow_mut() = cpu_blurred(pm, self.px, job.sigma, job.dim);
+                    }
+                }
+            }
+        }
         if let Some(cmds) = self.cmds.borrow_mut().take() {
             match crate::gpuchrome::render(renderer, &cmds, self.px) {
-                Some(t) => *self.gpu.borrow_mut() = Some(t),
+                Some((t, raw)) => {
+                    *self.gpu.borrow_mut() = Some(t);
+                    *self.raw.borrow_mut() = Some(raw);
+                }
                 None => {
                     // No GPU painter: the list played on the CPU, and sent as pixels.
                     if let Some(mut c) = Canvas::new(self.px.0 as f32, self.px.1 as f32, 1.0) {
@@ -85,8 +144,12 @@ impl Tex {
             }
         }
         if let Some(c) = self.pending.borrow_mut().take() {
-            match TextureBuffer::from_memory(renderer, c.data(), Fourcc::Abgr8888, self.px, false, 1, Transform::Normal, None) {
-                Ok(t) => *self.gpu.borrow_mut() = Some(t),
+            use smithay::backend::renderer::ImportMem;
+            match renderer.import_memory(c.data(), Fourcc::Abgr8888, self.px.into(), false) {
+                Ok(t) => {
+                    *self.gpu.borrow_mut() = Some(TextureBuffer::from_texture(renderer, t.clone(), 1, Transform::Normal, None));
+                    *self.raw.borrow_mut() = Some(t);
+                }
                 Err(e) => tracing::warn!("textura: {e:?}"),
             }
         }
@@ -120,7 +183,7 @@ impl Tex {
     /// the logical size `size`.
     pub fn live(px: (i32, i32), size: Size<i32, Logical>) -> Tex {
         let live = Live { data: Vec::new(), fresh: false, texture: None };
-        Tex { pending: RefCell::new(None), cmds: RefCell::new(None), gpu: RefCell::new(None), size, px, live: Some(RefCell::new(live)) }
+        Tex { pending: RefCell::new(None), cmds: RefCell::new(None), gpu: RefCell::new(None), size, px, live: Some(RefCell::new(live)), raw: RefCell::new(None), blur: RefCell::new(None) }
     }
 
     /// Made by `live` (and still of `px` pixels): it takes new frames in place.
@@ -158,15 +221,36 @@ pub fn fixed_size(w: &Window) -> bool {
     min.w > 0 && min == max
 }
 
+/// The CPU's blur (when the GPU cannot): the picture fitted to `px`, box-blurred three
+/// times (about the same gaussian) and darkened.
+fn cpu_blurred(pm: glove_paint::Pixmap, px: (i32, i32), sigma: f32, dim: f32) -> Option<Canvas> {
+    let mut c = Canvas::new(px.0 as f32, px.1 as f32, 1.0)?;
+    let t = glove_paint::tiny_skia::Transform::from_scale(px.0 as f32 / pm.width() as f32, px.1 as f32 / pm.height() as f32);
+    let paint = glove_paint::tiny_skia::PixmapPaint { quality: glove_paint::tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+    c.pm.draw_pixmap(0, 0, pm.as_ref(), &paint, t, None);
+    // Three boxes of width 2r+1 make a gaussian of sigma² = r(r+1).
+    let r = ((sigma * sigma + 0.25).sqrt() - 0.5).round().max(1.0) as usize;
+    glove_paint::screens::blur_box(&mut c.pm, r);
+    if dim > 0.0 {
+        let k = 1.0 - dim.clamp(0.0, 1.0);
+        for p in c.pm.data_mut().chunks_exact_mut(4) {
+            for v in &mut p[..3] {
+                *v = (*v as f32 * k) as u8;
+            }
+        }
+    }
+    Some(c)
+}
+
 pub fn to_tex(mut c: Canvas) -> Tex {
     let size = (c.w.round() as i32, c.h.round() as i32).into();
     let px = (c.px_width() as i32, c.px_height() as i32);
     if c.gpu_on() {
         // Recorded for the GPU: only the list is kept (the canvas has no pixels).
         let cmds = c.take_gpu();
-        return Tex { pending: RefCell::new(None), cmds: RefCell::new(Some(cmds)), gpu: RefCell::new(None), size, px, live: None };
+        return Tex { pending: RefCell::new(None), cmds: RefCell::new(Some(cmds)), gpu: RefCell::new(None), size, px, live: None, raw: RefCell::new(None), blur: RefCell::new(None) };
     }
-    Tex { pending: RefCell::new(Some(c)), cmds: RefCell::new(None), gpu: RefCell::new(None), size, px, live: None }
+    Tex { pending: RefCell::new(Some(c)), cmds: RefCell::new(None), gpu: RefCell::new(None), size, px, live: None, raw: RefCell::new(None), blur: RefCell::new(None) }
 }
 
 // ---------------------------------------------------------------------------
@@ -2250,7 +2334,8 @@ impl Glove {
         let key = (w, h, sc.to_bits(), self.theme.variant.id(), wallpaper_style_key(&self.config.wallpaper));
         // (During the splash, while its picture is still being opened, it waits.)
         if self.chrome.wallpaper_key != Some(key) && !self.wallpaper_waits() {
-            self.chrome.wallpaper = wallpaper::render_style(&self.theme, &self.config.wallpaper, w as f32, h as f32, sc).map(to_tex);
+            // Drawn by code: recorded for the GPU; a picture: placed (in its thread).
+            self.chrome.wallpaper = wallpaper::render_part_gpu(&self.theme, &self.config.wallpaper, w as f32, h as f32, sc).or_else(|| wallpaper::render_style(&self.theme, &self.config.wallpaper, w as f32, h as f32, sc)).map(to_tex);
             self.chrome.wallpaper_key = Some(key);
         }
         // O papel de cada monitor (o modo, o ajuste e os animados).

@@ -258,6 +258,8 @@ pub struct Grade {
     /// Muda a cada arrumação (para refazer a grade).
     ver: u64,
     pub bg: Option<((i32, i32, u64), Tex)>,
+    /// The background waited one round for the wallpaper to be on the GPU.
+    pub bg_waited: bool,
     pub field_tex: Option<(u64, Tex)>,
     pub grid_tex: Option<(u64, Tex)>,
     /// Bolinhas das páginas (paradas enquanto as páginas deslizam).
@@ -813,7 +815,13 @@ impl Glove {
             if glove_paint::wallpaper::pending(&self.config.wallpaper) || over(t0) {
                 return true;
             }
-            self.grade.bg = blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh).map(|t| (bg_key, t));
+            // With the GPU pieces: blurred by the GPU from the wallpaper's texture, once it
+            // is there (the next round; at the opening, the CPU's if it still is not).
+            if glove_paint::chrome::chrome_gpu() && self.grade_bg_gpu(sw, sh).is_none() && !self.grade.bg_waited {
+                self.grade.bg_waited = true;
+                return true;
+            }
+            self.grade.bg = self.grade_bg_gpu(sw, sh).or_else(|| blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh)).map(|t| (bg_key, t));
             return true;
         }
         // Page 1's textures too (kept while closed: see `KEEP_CLOSED`), so the first opening
@@ -1871,7 +1879,7 @@ impl Glove {
         // Fundo: o papel de parede desfocado e escurecido.
         let bg_key = (sw, sh, self.theme_gen);
         if self.grade.bg.as_ref().map(|b| b.0) != Some(bg_key) {
-            self.grade.bg = blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh).map(|t| (bg_key, t));
+            self.grade.bg = self.grade_bg_gpu(sw, sh).or_else(|| blurred_wallpaper(&self.theme, &self.config.wallpaper, sw, sh)).map(|t| (bg_key, t));
         }
 
         // Campo de busca (o cursor pisca).
@@ -2309,7 +2317,7 @@ impl Glove {
         // The page and the folder's tile are tiles of their own (only moved and dimmed).
         let folder = self.folder_ref();
         // A faixa aberta de todo, com o bico acima.
-        let mut body = Canvas::new(w, b.full_h + NOTCH, sc)?;
+        let mut body = glove_paint::chrome::gpu_canvas(w, b.full_h + NOTCH, sc)?;
         let label = folder.map(|f| f.label()).unwrap_or_default();
         let at = Band { top: NOTCH, h: b.full_h, full_h: b.full_h, up: 0.0, split: NOTCH, notch_x: b.notch_x - ox, rows: b.rows, pages: b.pages };
         let title = self.grade_title_rect(l, &b);
@@ -2684,6 +2692,37 @@ fn linen_rows(pm: &mut Pixmap, y0: f32, y1: f32) {
     }
 }
 
+/// The cloth from `top` to `bot` (points) across a recorded canvas: its tile, kept by the
+/// GPU, repeated on the device pixels as `linen_rows` lays it.
+fn linen_tiles(c: &mut Canvas, top: f32, bot: f32) {
+    thread_local! {
+        static PIC: (u64, glove_paint::gpu::Pic) = (glove_paint::gpu::new_picture_id(), glove_paint::gpu::Pic::Vec(std::rc::Rc::new(linen().data().to_vec())));
+    }
+    let s = c.scale;
+    let t = linen();
+    let (tw, th) = (t.width() as i32, t.height() as i32);
+    let (y0, y1) = ((top * s).round().max(0.0) as i32, (bot * s).round().min(c.px_height() as f32) as i32);
+    if y0 >= y1 {
+        return;
+    }
+    let old = c.clip();
+    let (w, h) = (c.px_width() as i32, c.px_height() as i32);
+    let base = old.unwrap_or([0, 0, w, h]);
+    c.set_clip(Some([base[0], base[1].max(y0), base[2], base[3].min(y1)]));
+    PIC.with(|(id, pic)| {
+        let mut y = (y0 / th) * th;
+        while y < y1 {
+            let mut x = 0;
+            while x < w {
+                c.draw_frozen(*id, pic, tw as u32, th as u32, x as f32 / s, y as f32 / s);
+                x += tw;
+            }
+            y += th;
+        }
+    });
+    c.set_clip(old);
+}
+
 fn linen() -> &'static Pixmap {
     static P: OnceLock<Pixmap> = OnceLock::new();
     P.get_or_init(|| {
@@ -2746,7 +2785,13 @@ fn draw_band(c: &mut Canvas, f: &Fonts, l: &Layout, b: &Band, (ox, oy): (f32, f3
     let pattern = tiny_skia::Pattern::new(linen().as_ref(), tiny_skia::SpreadMode::Repeat, FilterQuality::Nearest, 1.0, Transform::from_scale(1.0 / s, 1.0 / s));
     let paint = tiny_skia::Paint { shader: pattern, anti_alias: true, ..Default::default() };
     let mut pb = PathBuilder::new();
-    if gpu {
+    if gpu && c.gpu_on() {
+        // Recorded for the GPU: the cloth's tile kept by the GPU and repeated (no pixels).
+        linen_tiles(c, top, bot);
+        pb.move_to(nx - notch, top + 0.5);
+        pb.line_to(nx, top - notch);
+        pb.line_to(nx + notch, top + 0.5);
+    } else if gpu {
         linen_rows(&mut c.pm, (top * s).round(), (bot * s).round());
         pb.move_to(nx - notch, top + 0.5);
         pb.line_to(nx, top - notch);
@@ -2836,6 +2881,23 @@ fn draw_field(f: &Fonts, query: &str, caret: bool, sc: f32) -> Option<Canvas> {
         c.fill_rect((tx + cw + 1.0).round(), 6.0, 1.0, h - 12.0, &solid(rgba(255, 255, 255, 230)));
     }
     Some(c)
+}
+
+impl Glove {
+    /// The background blurred and darkened by the GPU, from the main screen's wallpaper
+    /// texture (the same look as `blurred_wallpaper`: a twelfth of the size, shown stretched).
+    fn grade_bg_gpu(&self, sw: i32, sh: i32) -> Option<Tex> {
+        if !glove_paint::chrome::chrome_gpu() {
+            return None;
+        }
+        let main = self.primary().map(|o| o.name());
+        let wall = main.as_deref().and_then(|n| self.wallpaper_of(n)).or(self.chrome.wallpaper.as_ref())?;
+        let src = wall.gl_texture()?;
+        let out = (((sw as f32 / 12.0).ceil() as i32).max(8), ((sh as f32 / 12.0).ceil() as i32).max(8));
+        // The CPU's: three boxes of radius 2 (sigma² = 6) and black at 105/255 over it.
+        let job = crate::shell::BlurJob { src: crate::shell::BlurSrc::Gpu(src, wall.px), sigma: 2.45, dim: 105.0 / 255.0 };
+        Some(Tex::blurred(job, out, (sw, sh).into()))
+    }
 }
 
 /// O papel de parede pequeno, desfocado e escurecido, esticado para a tela.

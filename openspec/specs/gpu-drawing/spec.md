@@ -18,15 +18,19 @@ Toda peça do compositor que vira textura SHALL ser gravada como lista de comand
 - **THEN** as mesmas peças são pintadas pela CPU e aparecem iguais
 
 ### Requirement: O que fica na CPU
-Os cursores, os blocos do Launchpad, a miniatura da captura, os painéis do bloqueio e da abertura do visual Moderno e o protetor de tela SHALL ser gravados como lista de comandos e pintados pela GPU. SHALL ficar na CPU, fora do quadro, só o que lê os próprios pixels: o ajuste do papel de parede (numa linha de execução separada), os desfoques do bloqueio, da tela de login e da pasta do Launchpad, e as curvas livres do protetor "ondas".
+Tudo o que o Glove desenha SHALL ser gravado como lista de comandos e pintado pela GPU, inclusive os desfoques (bloqueio, tela de login, fundo do Launchpad), o tecido da pasta do Launchpad, as faixas curvas do protetor e do papel "ondas" e os papéis desenhados por código. SHALL ficar na CPU só o que a placa não faz ou que pesaria mais nela: abrir a imagem de um papel de parede e ajustá-la ao tamanho da tela, numa linha de execução própria, fora do quadro. Sem a GPU, as mesmas peças SHALL sair iguais pela CPU.
 
-#### Scenario: Cursor
-- **WHEN** o cursor muda de forma
-- **THEN** ele é gravado pela GPU e achatado em pixels só para o plano de cursor e o tema X
+#### Scenario: Bloqueio
+- **WHEN** a tela é bloqueada com as peças pela GPU
+- **THEN** o fundo é o papel daquela tela desfocado pela GPU a partir da textura dele, sem pixels pintados nem lidos pela CPU
 
-#### Scenario: Protetor aurora
-- **WHEN** o protetor aurora desenha um quadro em modo GPU
-- **THEN** a lista não tem imagem pintada pela CPU, e o preparo do quadro fica abaixo de 1 ms em média
+#### Scenario: Papel "ondas"
+- **WHEN** o papel "ondas" é desenhado com as peças pela GPU
+- **THEN** as faixas vão como malhas com a borda suavizada, e a diferença para a CPU fica abaixo de 24 em todo pixel
+
+#### Scenario: Protetores
+- **WHEN** qualquer protetor de tela desenha um quadro em modo GPU
+- **THEN** a lista não tem imagem pintada pela CPU
 
 ### Requirement: Ícones guardados pela GPU
 Os ícones desenhados uma vez e guardados (do Glove e dos temas) SHALL entrar na lista de comandos como referência a uma imagem guardada pela GPU, sem cópia dos pixels a cada desenho, e SHALL dar os mesmos pixels quando tocados pela CPU.

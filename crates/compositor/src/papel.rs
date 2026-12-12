@@ -296,6 +296,22 @@ impl Glove {
     /// The wallpaper of the monitor `name` as it is shown there (its own, the same or its
     /// piece of the panorama), blurred and `dim` darker, small (the GPU enlarges it to the
     /// monitor), and the size of the monitor: the background of the lock screen.
+    /// The wallpaper of a monitor blurred and darkened by the GPU, from its texture already
+    /// there (no picture painted or read on the CPU): a quarter of the size, shown stretched.
+    /// `None` without the GPU pieces or before the wallpaper is on the GPU (then `blurred_of`).
+    pub fn blurred_gpu(&self, name: &str, dim: f32) -> Option<(Tex, (i32, i32))> {
+        if !glove_paint::chrome::chrome_gpu() {
+            return None;
+        }
+        let wall = self.wallpaper_of(name).or(self.chrome.wallpaper.as_ref())?;
+        let src = wall.gl_texture()?;
+        let size = self.space.outputs().find(|o| o.name() == name).and_then(|o| self.space.output_geometry(o)).map(|g| (g.size.w, g.size.h))?;
+        let out = ((size.0 / 4).max(8), (size.1 / 4).max(8));
+        // The CPU's three boxes of radius 5 (sigma² = 30).
+        let job = crate::shell::BlurJob { src: crate::shell::BlurSrc::Gpu(src, wall.px), sigma: 5.5, dim };
+        Some((Tex::blurred(job, out, out.into()), size))
+    }
+
     pub fn blurred_of(&self, name: &str, dim: f32) -> Option<(glove_paint::Pixmap, (i32, i32))> {
         let screens = self.papel_screens();
         let s = screens.iter().find(|s| s.name == name).or(screens.first())?;
@@ -491,10 +507,24 @@ impl Glove {
             if self.papel.wants.get(&s.name).is_some_and(|x| x.0 == key) && self.papel.texs.contains_key(&s.name) {
                 continue;
             }
+            // Login screen: the small picture goes to the GPU, which blurs and stretches it.
+            if self.greeter && glove_paint::chrome::chrome_gpu() {
+                if let Some(small) = glove_paint::wallpaper::render_style(&self.theme, &w.style, (s.rect.2 as f32 / 4.0).max(8.0), (s.rect.3 as f32 / 4.0).max(8.0), 1.0) {
+                    // Blurred at half the size (smooth when stretched; free on the GPU): the
+                    // CPU's three boxes of radius 2 at a quarter (sigma² = 6), doubled.
+                    let out = ((s.rect.2 / 2).max(8), (s.rect.3 / 2).max(8));
+                    let job = crate::shell::BlurJob { src: crate::shell::BlurSrc::Pixels(small.pm), sigma: 4.9, dim: 0.0 };
+                    self.papel.texs.insert(s.name.clone(), Tex::blurred(job, out, (s.rect.2, s.rect.3).into()));
+                    self.papel.wants.insert(s.name.clone(), (key, w.clone()));
+                    changed_primary |= s.name == first.name;
+                    continue;
+                }
+            }
             let painted = if self.greeter {
                 greeter_blurred(&self.theme, &w.style, s.rect.2 as f32, s.rect.3 as f32, s.scale as f32)
             } else {
-                wallpaper::render_part(&self.theme, &w.style, s.rect.2 as f32, s.rect.3 as f32, s.scale as f32, w.fit, w.span)
+                // Drawn by code: recorded for the GPU (nothing painted on the CPU).
+                wallpaper::render_part_gpu(&self.theme, &w.style, s.rect.2 as f32, s.rect.3 as f32, s.scale as f32).or_else(|| wallpaper::render_part(&self.theme, &w.style, s.rect.2 as f32, s.rect.3 as f32, s.scale as f32, w.fit, w.span))
             };
             if let Some(c) = painted {
                 self.papel.texs.insert(s.name.clone(), to_tex(c));
