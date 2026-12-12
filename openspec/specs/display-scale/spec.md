@@ -40,3 +40,17 @@ Depois que a GPU começa a desenhar (na tela de entrada e na sessão), o composi
 #### Scenario: Tamanho lido tarde
 - **WHEN** no primeiro instante o EDID não informa o tamanho, e 400 ms depois informa 15,6"
 - **THEN** a escala passa a 1,25 antes de o painel de início sumir
+
+### Requirement: Tela de login pela regra da tela
+A tela de login (`glove --greeter`) SHALL ligar cada monitor na resolução nativa e com a escala automática (resolução × tamanho), ignorando resolução e escala copiadas para `/etc/glove/login`. O monitor principal, o arranjo e o lado continuam valendo.
+
+#### Scenario: Monitor 4K sozinho na tela de login
+- **WHEN** só um monitor 3840 × 2160 de 700 × 400 mm está ligado e a configuração da tela de login tem `mode = "1920x1080@60"` da tela do notebook
+- **THEN** a tela de login liga o monitor em 3840 × 2160 com escala 1,5
+
+### Requirement: Ajuste fica com o seu monitor
+A resolução e a escala do principal (`mode`/`scale`) SHALL valer só para o monitor nomeado em `output` (ou para qualquer um, com `output` vazio). Quando outro monitor ocupa o lugar do principal, ele SHALL usar os próprios ajustes (`others`) ou a resolução nativa e a escala automática; as Preferências SHALL gravar o ajuste desse monitor em `others`.
+
+#### Scenario: Notebook fechado, só o monitor externo
+- **WHEN** `output = "eDP-1"`, `mode = "1920x1080@60"` e só o HDMI-A-1 (4K) está conectado
+- **THEN** o HDMI-A-1 liga em 3840 × 2160, não em 1920 × 1080

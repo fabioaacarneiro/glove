@@ -248,6 +248,31 @@ struct Plan {
     pos: (i32, i32),
 }
 
+/// The resolution and scale asked for the monitor `name`. The `mode`/`scale` of the
+/// configuration belong to the main monitor it names (`output`): when that one is not
+/// connected and another takes its place, the other keeps its own settings (`others`),
+/// or its native resolution and the automatic scale. Before, the resolution of the
+/// laptop screen (1920x1080) went to a 4K monitor connected alone.
+fn wanted_for(cfg: &glove_config::Monitor, name: &str, first: bool) -> (String, f64) {
+    if first && (cfg.output.is_empty() || cfg.output == name) {
+        return (cfg.mode.clone(), cfg.scale);
+    }
+    let other = cfg.others.get(name).cloned().unwrap_or_default();
+    (other.mode, other.scale)
+}
+
+/// The login screen follows the rules of the screen itself: each monitor in its native
+/// resolution and with the automatic scale (resolution × size), whatever was copied
+/// there when the login screen was installed. Which monitor is the main one, the
+/// arrangement and the side stay.
+pub fn login_rules(cfg: &glove_config::Monitor) -> glove_config::Monitor {
+    let mut m = cfg.clone();
+    m.mode.clear();
+    m.scale = 0.0;
+    m.others.clear();
+    m
+}
+
 /// O que ligar com esta configuração: o principal primeiro.
 fn plan(list: &[Connected], cfg: &glove_config::Monitor, keep: &[(connector::Handle, crtc::Handle)]) -> (Vec<Plan>, bool) {
     let Some(primary) = choose_connector(list, &cfg.output).cloned() else { return (Vec::new(), false) };
@@ -292,9 +317,8 @@ fn plan(list: &[Connected], cfg: &glove_config::Monitor, keep: &[(connector::Han
     let mut plans: Vec<Plan> = Vec::new();
     for (i, (c, crtc)) in chosen.into_iter().enumerate() {
         // O principal usa `mode`/`scale`; os outros, o ajuste de cada um (`others`).
-        let other = cfg.others.get(&c.name).cloned().unwrap_or_default();
-        let (wanted, want_scale) = if i == 0 { (cfg.mode.as_str(), cfg.scale) } else { (other.mode.as_str(), other.scale) };
-        let Some(mode) = choose_mode(&c.modes, wanted) else { continue };
+        let (wanted, want_scale) = wanted_for(cfg, &c.name, i == 0);
+        let Some(mode) = choose_mode(&c.modes, &wanted) else { continue };
         let (pw, ph) = mode.size();
         let scale = if want_scale > 0.0 { want_scale } else { auto_scale((pw as u32, ph as u32), c.size_mm) };
         plans.push(Plan { c, crtc, mode, scale, pos: (0, 0) });
@@ -363,7 +387,8 @@ impl Drm {
             list.retain(|c| !is_internal(&c.name));
         }
         let keep: Vec<(connector::Handle, crtc::Handle)> = self.heads.iter().map(|h| (h.connector, h.crtc)).collect();
-        let (plans, mirror) = plan(&list, &state.config.monitor, &keep);
+        let monitor = if state.greeter { login_rules(&state.config.monitor) } else { state.config.monitor.clone() };
+        let (plans, mirror) = plan(&list, &monitor, &keep);
         if plans.is_empty() {
             tracing::warn!("nenhum monitor conectado");
             return;
@@ -1077,6 +1102,21 @@ fn scanout_flags() -> FrameFlags {
 
 #[cfg(test)]
 mod tests {
+    /// The settings of the laptop screen do not go to a monitor that takes its place.
+    #[test]
+    fn settings_stay_with_their_monitor() {
+        let mut m = glove_config::Monitor { output: "eDP-1".into(), mode: "1920x1080@60".into(), scale: 1.25, ..Default::default() };
+        assert_eq!(super::wanted_for(&m, "eDP-1", true), ("1920x1080@60".to_string(), 1.25));
+        assert_eq!(super::wanted_for(&m, "HDMI-A-1", true), (String::new(), 0.0));
+        m.others.insert("HDMI-A-1".into(), glove_config::OtherMonitor { mode: "2560x1440@60".into(), scale: 1.0 });
+        assert_eq!(super::wanted_for(&m, "HDMI-A-1", true), ("2560x1440@60".to_string(), 1.0));
+        m.output.clear();
+        assert_eq!(super::wanted_for(&m, "HDMI-A-1", true), ("1920x1080@60".to_string(), 1.25));
+        // The login screen: native resolution and automatic scale on every monitor.
+        let l = super::login_rules(&m);
+        assert_eq!((l.mode.as_str(), l.scale, l.others.len()), ("", 0.0, 0));
+    }
+
     /// Tampa fechada e o monitor externo saiu: apaga e bloqueia (uma vez só).
     #[test]
     fn tampa_fechada_sem_externo() {

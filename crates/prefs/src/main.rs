@@ -1693,7 +1693,10 @@ impl Prefs {
         let extend = outputs.outputs.len() > 1 && self.config.monitor.arrangement == "extend";
         let active = outputs.outputs.iter().find(|o| extend && o.name == self.mon_target && o.active).cloned().unwrap_or_else(|| primary.clone());
         let is_primary = active.name == primary.name;
-        let mut mode_cfg = if is_primary { self.config.monitor.mode.clone() } else { self.config.monitor.others.get(&active.name).map(|o| o.mode.clone()).unwrap_or_default() };
+        // The `mode`/`scale` of the configuration belong to the monitor named in `output`:
+        // another one standing in for it (that one not connected) keeps its own settings.
+        let own_main = is_primary && (self.config.monitor.output.is_empty() || self.config.monitor.output == active.name);
+        let mut mode_cfg = if own_main { self.config.monitor.mode.clone() } else { self.config.monitor.others.get(&active.name).map(|o| o.mode.clone()).unwrap_or_default() };
         let mut mode_changed = false;
         if nested {
             ui.small(tr!("O Glove está numa janela dentro de outro desktop: a resolução é a da janela."));
@@ -1782,7 +1785,7 @@ impl Prefs {
                 });
             });
             if mode_changed {
-                if is_primary {
+                if own_main {
                     self.config.monitor.mode = mode_cfg.clone();
                 } else {
                     self.config.monitor.others.entry(active.name.clone()).or_default().mode = mode_cfg.clone();
@@ -1841,11 +1844,11 @@ impl Prefs {
         }
         let auto = active.auto_scale.max(1.0);
         let names: Vec<String> = SCALES.iter().map(|v| if *v == 0.0 { tr!("Automático ({})", scale_label(auto)) } else { scale_label(*v) }).collect();
-        let scale_now = if is_primary { self.config.monitor.scale } else { self.config.monitor.others.get(&active.name).map_or(0.0, |o| o.scale) };
+        let scale_now = if own_main { self.config.monitor.scale } else { self.config.monitor.others.get(&active.name).map_or(0.0, |o| o.scale) };
         let mut cur = SCALES.iter().position(|v| *v == scale_now).unwrap_or(0);
         ui.form_row(tr!("Tamanho da interface"), LW, |ui| {
             if ui.popup(&mut cur, &names, 180.0) {
-                if is_primary {
+                if own_main {
                     self.config.monitor.scale = SCALES[cur];
                 } else {
                     self.config.monitor.others.entry(active.name.clone()).or_default().scale = SCALES[cur];
