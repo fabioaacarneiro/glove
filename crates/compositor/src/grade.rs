@@ -246,7 +246,10 @@ pub struct Grade {
     scroll: (f64, Option<Instant>),
     flipped: Option<Instant>,
     /// Ícone + nome de cada item, prontos para compor (com a chave do conteúdo).
-    tiles: HashMap<Item, (u64, Canvas)>,
+    /// Each tile's key and, painted on the CPU, its picture: only when the grid is drawn
+    /// on the CPU (renaming, an empty search, the folder without the GPU) or the pieces are
+    /// not recorded for the GPU; else the GPU tile is recorded straight (`tile_gpu`).
+    tiles: HashMap<Item, (u64, Option<Canvas>)>,
     tiles_base: u64,
     /// Posição desenhada de cada item (desliza até o lugar no modo de edição).
     pos: HashMap<Item, (f32, f32)>,
@@ -2004,6 +2007,11 @@ impl Glove {
             (&self.grade.rename, caret && self.grade.rename.is_some()).hash(&mut k);
             let key = k.finish();
             if moving || self.grade.grid_tex.as_ref().map(|t| t.0) != Some(key) {
+                // The grid on the CPU needs the CPU pictures of its tiles.
+                let mut items: Vec<Item> = slots.main.iter().filter_map(|s| s.0).collect();
+                items.extend(slots.band.iter().filter_map(|s| s.0.map(Item::App)));
+                items.extend(self.grade.drag.as_ref().map(|d| d.entry.item()));
+                self.grade_cpu_tiles(&items, &l, sc);
                 self.grade.grid_tex = self.draw_grade_grid(&l, &slots, caret).map(|c| (key, to_tex(c)));
             }
         } else {
@@ -2105,6 +2113,15 @@ impl Glove {
                 more = true;
                 break;
             }
+            let key = *key;
+            let Some(tile) = tile else {
+                // Recorded for the GPU: the icon (kept by the GPU) and the name's letters.
+                let folder = self.grade_folder_of(*it);
+                if let Some(c) = draw_tile(&self.fonts, l, &self.grade.apps, *it, folder, sc, m, true) {
+                    self.grade.tile_gpu.insert(*it, (key, to_tex(c)));
+                }
+                continue;
+            };
             // The tile already has the margin: its pixels go as they are (a copy, no drawing).
             if let Some(mut c) = Canvas::new(l.tile_w + 2.0 * m, l.tile_h + 2.0 * m, sc) {
                 if c.pm.width() == tile.pm.width() && c.pm.height() == tile.pm.height() {
@@ -2112,7 +2129,7 @@ impl Glove {
                 } else {
                     c.draw_pixmap_t(tile.pm.as_ref(), &PixmapPaint { quality: FilterQuality::Nearest, ..Default::default() }, Transform::identity());
                 }
-                self.grade.tile_gpu.insert(*it, (*key, to_tex(c)));
+                self.grade.tile_gpu.insert(*it, (key, to_tex(c)));
             }
         }
         if self.grade.tile_gpu.len() > 4 * l.per_page() {
@@ -2232,15 +2249,33 @@ impl Glove {
 
     /// The tile of `it` ready (drawn now when missing and `room` allows): false when it is
     /// still missing.
-    fn grade_ensure_tile(&mut self, it: Item, l: &Layout, sc: f32, room: bool) -> bool {
-        use std::hash::{Hash, Hasher};
-        let folder = match it {
+    fn grade_folder_of(&self, it: Item) -> Option<&Folder> {
+        match it {
             Item::Folder(id) => self.grade.top.iter().find_map(|e| match e {
                 Entry::Folder(f) if f.id == id => Some(f),
                 _ => None,
             }),
             Item::App(_) => None,
-        };
+        }
+    }
+
+    /// The CPU pictures of the tiles `items` (for the grid drawn on the CPU), the missing ones.
+    fn grade_cpu_tiles(&mut self, items: &[Item], l: &Layout, sc: f32) {
+        for it in items {
+            if !matches!(self.grade.tiles.get(it), Some((_, None))) {
+                continue;
+            }
+            let folder = self.grade_folder_of(*it);
+            let c = draw_tile(&self.fonts, l, &self.grade.apps, *it, folder, sc, tile_margin(l), false);
+            if let (Some(c), Some(e)) = (c, self.grade.tiles.get_mut(it)) {
+                e.1 = Some(c);
+            }
+        }
+    }
+
+    fn grade_ensure_tile(&mut self, it: Item, l: &Layout, sc: f32, room: bool) -> bool {
+        use std::hash::{Hash, Hasher};
+        let folder = self.grade_folder_of(it);
         let mut k = std::collections::hash_map::DefaultHasher::new();
         it.hash(&mut k);
         if let Some(f) = folder {
@@ -2253,8 +2288,12 @@ impl Glove {
         if !room {
             return false;
         }
-        if let Some(c) = draw_tile(&self.fonts, l, &self.grade.apps, it, folder, sc, tile_margin(l)) {
-            self.grade.tiles.insert(it, (key, c));
+        // Recorded for the GPU: no picture on the CPU now (the GPU tile is recorded when it is
+        // sent; the CPU one only if the grid is drawn on the CPU).
+        if glove_paint::chrome::chrome_gpu() {
+            self.grade.tiles.insert(it, (key, None));
+        } else if let Some(c) = draw_tile(&self.fonts, l, &self.grade.apps, it, folder, sc, tile_margin(l), false) {
+            self.grade.tiles.insert(it, (key, Some(c)));
         }
         true
     }
@@ -2373,7 +2412,7 @@ impl Glove {
                 c.stroke(rrect(ix - 9.5, iy - 9.5, l.icon + 19.0, l.icon + 19.0, l.icon * 0.26), &solid(rgba(255, 255, 255, 160)), 1.0);
             }
             let dim = if open.is_some_and(|o| o != it) { 1.0 - 0.78 * fold } else { 1.0 };
-            if let Some((_, tile)) = g.tiles.get(&it) {
+            if let Some((_, Some(tile))) = g.tiles.get(&it) {
                 blit(&mut c, tile, l, x, y, jiggle(it), 1.0, dim);
             }
         }
@@ -2393,7 +2432,7 @@ impl Glove {
                 if g.selected == Some(j) && !g.edit {
                     c.fill(rrect(x - ox + 6.0, y - oy + 2.0, l.tile_w - 12.0, l.tile_h - 4.0, 12.0), &solid(rgba(255, 255, 255, 40)));
                 }
-                if let Some((_, tile)) = g.tiles.get(&it) {
+                if let Some((_, Some(tile))) = g.tiles.get(&it) {
                     blit(&mut c, tile, l, x - ox, y - oy, jiggle(it), 1.0, 1.0);
                 }
             }
@@ -2401,7 +2440,7 @@ impl Glove {
         }
         // O arrastado, por cima de tudo, um pouco maior.
         if let (Some(d), Some(it)) = (&g.drag, dragged) {
-            if let Some((_, tile)) = g.tiles.get(&it) {
+            if let Some((_, Some(tile))) = g.tiles.get(&it) {
                 blit(&mut c, tile, l, d.pos.0 - d.grab.0 - ox, d.pos.1 - d.grab.1 - oy, 0.0, 1.12, 0.92);
             }
         }
@@ -2587,8 +2626,11 @@ fn shadowed(c: &mut Canvas, f: &Fonts, t: &str, x: f32, y: f32, px: f32, bold: b
 /// Um ladrilho: o ícone (ou o quadro da pasta) e o nome embaixo.
 /// `m`: a transparent margin around it (the GPU texture of the tile is this picture as it
 /// is: the margin leaves room to turn it in the edit mode).
-fn draw_tile(f: &Fonts, l: &Layout, apps: &[App], it: Item, folder: Option<&Folder>, sc: f32, m: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(l.tile_w + 2.0 * m, l.tile_h + 2.0 * m, sc)?;
+/// `gpu`: recorded for the GPU of the compositor (when it records its pieces).
+#[allow(clippy::too_many_arguments)]
+fn draw_tile(f: &Fonts, l: &Layout, apps: &[App], it: Item, folder: Option<&Folder>, sc: f32, m: f32, gpu: bool) -> Option<Canvas> {
+    let (w, h) = (l.tile_w + 2.0 * m, l.tile_h + 2.0 * m);
+    let mut c = if gpu { glove_paint::chrome::gpu_canvas(w, h, sc)? } else { Canvas::new(w, h, sc)? };
     let s = l.icon;
     let (ix, iy) = (m + (l.tile_w - s) / 2.0, m + 10.0);
     let name = match it {

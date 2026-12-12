@@ -53,11 +53,12 @@ impl Glove {
     }
 
     fn saver_frame(&mut self) {
+        let t0 = Instant::now();
         let (w, h) = self.output_size();
         let Some((kind, t)) = self.saver.as_ref().map(|s| (s.kind.clone(), s.since.elapsed().as_secs_f32())) else { return };
         let (w, h) = (w as f32, h as f32);
         // Meia resolução: o protetor é suave e não precisa de cada pixel.
-        let Some(mut c) = glove_paint::draw::Canvas::new(w, h, 0.5) else { return };
+        let Some(mut c) = glove_paint::chrome::gpu_canvas(w, h, 0.5) else { return };
         let (wd, d, mo, y, hh, mm, _) = crate::shell::local_now();
         let dias = [tr!("domingo"), tr!("segunda-feira"), tr!("terça-feira"), tr!("quarta-feira"), tr!("quinta-feira"), tr!("sexta-feira"), tr!("sábado")];
         let meses = [tr!("janeiro"), tr!("fevereiro"), tr!("março"), tr!("abril"), tr!("maio"), tr!("junho"), tr!("julho"), tr!("agosto"), tr!("setembro"), tr!("outubro"), tr!("novembro"), tr!("dezembro")];
@@ -68,5 +69,8 @@ impl Glove {
             s.tex = Some(crate::shell::to_tex(c));
         }
         self.dirty = true;
+        if crate::prof::on() {
+            crate::prof::ahead(t0.elapsed());
+        }
     }
 }

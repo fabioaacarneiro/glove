@@ -43,7 +43,9 @@ pub struct ShotThumb {
     /// The monitor where it shows.
     pub area: Rectangle<i32, Logical>,
     /// The picture, already reduced (physical pixels at `scale`).
-    pic: Pixmap,
+    pic: glove_paint::gpu::Pic,
+    /// Its id in the GPU's picture cache.
+    pic_id: u64,
     scale: f64,
     /// Size of the frame with the picture (points, without the shadow).
     pub size: (i32, i32),
@@ -90,14 +92,17 @@ impl ShotThumb {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let m = SHADOW;
         let sc = self.scale as f32;
-        let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, sc)?;
+        let mut c = glove_paint::chrome::gpu_canvas(w + 2.0 * m, h + 2.0 * m, sc)?;
         let s = ShadowSpec { blur: 10.0, offset_y: 3.0, radius: 6.0, alpha: 0.4 };
         if let Some(sh) = Canvas::shadow(-m, -m, w + 2.0 * m, h + 2.0 * m, w, h, &s, sc) {
             c.draw_canvas(&sh, 0.0, 0.0);
         }
         c.fill(rrect(m, m, w, h, 6.0), &solid(glove_paint::Color::WHITE));
-        let (px, py) = (((m + FRAME) * sc).round() as i32, ((m + FRAME) * sc).round() as i32);
-        c.pm.draw_pixmap(px, py, self.pic.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        let (pw, ph) = match &self.pic {
+            glove_paint::gpu::Pic::Pixmap(p) => (p.width(), p.height()),
+            glove_paint::gpu::Pic::Vec(_) => return None,
+        };
+        c.draw_frozen(self.pic_id, &self.pic, pw, ph, m + FRAME, m + FRAME);
         c.stroke(rrect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 6.0), &solid(glove_paint::draw::rgba(0, 0, 0, 40)), 1.0 / sc);
         Some(c)
     }
@@ -150,7 +155,7 @@ impl Glove {
         let Some((pic, (w, h))) = reduce(&src, src_scale, scale) else { return };
         let size = ((w + 2.0 * FRAME).round() as i32, (h + 2.0 * FRAME).round() as i32);
         let now = Instant::now();
-        let mut t = ShotThumb { path: path.to_path_buf(), area, pic, scale, size, tex: None, shown: now, away_since: now, hover: false, press: None, dragging: false, leaving: None };
+        let mut t = ShotThumb { path: path.to_path_buf(), area, pic: glove_paint::gpu::Pic::Pixmap(std::rc::Rc::new(pic)), pic_id: glove_paint::gpu::new_picture_id(), scale, size, tex: None, shown: now, away_since: now, hover: false, press: None, dragging: false, leaving: None };
         t.tex = t.draw().map(to_tex);
         let had = self.shot_thumb.replace(t).is_some();
         self.dirty = true;

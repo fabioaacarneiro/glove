@@ -1,0 +1,7 @@
+- [x] 1. Cursors drawn with `gpu_canvas`; apptheme flattens before reading pixels
+- [x] 2. Launchpad tiles recorded on the GPU; CPU tiles only for the fallback
+- [x] 3. Screenshot thumbnail picture as a GPU-kept picture
+- [x] 4. Modern lock, lock clock and Modern startup panels with `gpu_canvas`
+- [x] 5. Screen saver with `gpu_canvas`; gradient rectangles through the shape program
+- [x] 6. Tests: pieces match the CPU (lock, startup, cursor, 4 savers); savers listed with no CPU picture except "waves"
+- [x] 7. Hidden session check (Launchpad, lock, savers in light and dark) and measurements

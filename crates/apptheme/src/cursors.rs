@@ -25,6 +25,8 @@ pub fn xcursor(shape: Shape) -> Vec<u8> {
         .filter_map(|&n| {
             let k = n as f32 / 24.0;
             let c = draw(shape, k)?;
+            // Recorded for a GPU (when this runs in the compositor): played on the CPU here.
+            let c = if c.gpu_on() { c.flattened()? } else { c };
             let (w, h) = (c.pm.width(), c.pm.height());
             let (hx, hy) = shape.hotspot();
             let hot = |v: f32, max: u32| ((v * k).round() as u32).min(max.saturating_sub(1));

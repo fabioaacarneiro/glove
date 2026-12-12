@@ -18,6 +18,7 @@ struct Acc {
 }
 
 thread_local! {
+    static AHEAD: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
     static ACC: RefCell<Acc> = RefCell::new(Acc::default());
     /// The audit (tools/gpu-audit): every frame since the last mark (prepare, build,
     /// render), for the numbers of one scenario.
@@ -83,7 +84,14 @@ pub fn on() -> bool {
 }
 
 /// Tempo de preparar o quadro (conta um quadro).
+/// Work for the next frame done outside it (a screen saver frame, on its own timer):
+/// counted in that frame's preparing.
+pub fn ahead(d: Duration) {
+    AHEAD.with(|a| a.set(a.get() + d));
+}
+
 pub fn prep(d: Duration) {
+    let d = d + AHEAD.with(|a| a.replace(Duration::ZERO));
     mark_frame(Some(d), None, None);
     ACC.with(|a| {
         let mut a = a.borrow_mut();

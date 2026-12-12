@@ -2172,6 +2172,10 @@ Editor), não o Dock. A ordem passou a ser esta:
     com degradê linear ou radial, desenhados pela distância num programa próprio (o Dock ao passar
     o mouse: ~1,04 → ~0,28 ms por quadro). `ui/crates/ui/examples/shape_check.rs` compara GPU e
     CPU peça por peça.
+  - [x] O que tinha ficado na CPU (Glove OS 0.15.99): cursores, blocos do Launchpad, miniatura da
+    captura, painéis do bloqueio e da abertura Moderna e protetor de tela pela placa (protetor
+    aurora: ~22,6 → ~0,7 ms de preparo por quadro). Ficam na CPU, fora do quadro, só o ajuste do
+    papel de parede, os desfoques e as curvas livres do protetor "ondas".
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)
