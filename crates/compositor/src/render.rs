@@ -337,6 +337,73 @@ fn mem_scaled_alpha(renderer: &mut GlesRenderer, loc: (f64, f64), size: (f64, f6
     Some(GloveElement::Texture(TextureRenderElement::from_texture_buffer((p.x.round(), p.y.round()), &buf, alpha, Some(src), Some(size), Kind::Unspecified)))
 }
 
+/// `tex` turned by `angle` (radians, clockwise) on the GPU (`FAN_SHADER`): the texture's
+/// corner, unturned, at `at` and the point it turns around at `pivot` (pixels of the
+/// screen), grown by `zoom` (screen pixels per texture pixel). `screen` (pixels) leaves out
+/// what falls outside. The Downloads fan and the hands of the Dashboard clock.
+#[allow(clippy::too_many_arguments)]
+fn turned(renderer: &mut GlesRenderer, prog: &GlesTexProgram, tex: &Tex, at: (f64, f64), pivot: (f64, f64), angle: f64, zoom: f64, alpha: f32, sc: f64, screen: Option<(f64, f64)>) -> Option<GloveElement> {
+    let (tw, th) = (tex.px.0 as f64, tex.px.1 as f64);
+    let (c, s) = (angle.cos(), angle.sin());
+    // The box of the turned piece, in whole pixels (one more around, for the smooth edge).
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (cx, cy) in [(0.0, 0.0), (tw, 0.0), (0.0, th), (tw, th)] {
+        let (dx, dy) = (at.0 + cx * zoom - pivot.0, at.1 + cy * zoom - pivot.1);
+        let (x, y) = (pivot.0 + c * dx - s * dy, pivot.1 + s * dx + c * dy);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let (x0, y0) = (x0.floor() - 1.0, y0.floor() - 1.0);
+    let (x1, y1) = (x1.ceil() + 1.0, y1.ceil() + 1.0);
+    if screen.is_some_and(|(w, h)| x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h) {
+        return None;
+    }
+    let buf = tex.upload(renderer)?;
+    let src = Rectangle::from_size((tw, th).into());
+    let lw = ((x1 - x0) / sc).ceil().max(1.0) as i32;
+    let lh = ((y1 - y0) / sc).ceil().max(1.0) as i32;
+    // The size the element takes on the screen (as smithay rounds it).
+    let pw = (x0 + lw as f64 * sc).round() - x0;
+    let ph = (y0 + lh as f64 * sc).round() - y0;
+    let el = TextureRenderElement::from_texture_buffer((x0, y0), &buf, Some(alpha), Some(src), Some((lw, lh).into()), Kind::Unspecified);
+    let uniforms = vec![
+        Uniform::new("size", [pw as f32, ph as f32]),
+        Uniform::new("pivot", [(pivot.0 - x0) as f32, (pivot.1 - y0) as f32]),
+        Uniform::new("tex_size", [tw as f32, th as f32]),
+        Uniform::new("pivot_tex", [((pivot.0 - at.0) / zoom) as f32, ((pivot.1 - at.1) / zoom) as f32]),
+        Uniform::new("angle", angle as f32),
+        Uniform::new("zoom", zoom as f32),
+    ];
+    Some(GloveElement::Shader(TextureShaderElement::new(el, prog.clone(), uniforms)))
+}
+
+impl Glove {
+    /// The program that turns textures (`FAN_SHADER`), compiled the first time; `None` if
+    /// it does not compile (the turn is then also known to the Dashboard clock, which goes
+    /// back to drawing its hands on the CPU).
+    pub(crate) fn turn_program(&self, renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {
+        let mut cache = self.effects.borrow_mut();
+        let p = cache
+            .fan
+            .get_or_insert_with(|| {
+                let names = [
+                    UniformName::new("size", UniformType::_2f),
+                    UniformName::new("pivot", UniformType::_2f),
+                    UniformName::new("tex_size", UniformType::_2f),
+                    UniformName::new("pivot_tex", UniformType::_2f),
+                    UniformName::new("angle", UniformType::_1f),
+                    UniformName::new("zoom", UniformType::_1f),
+                ];
+                renderer.compile_custom_texture_shader(FAN_SHADER, &names).map_err(|e| tracing::warn!("textura girada não compilou: {e:?}")).ok()
+            })
+            .clone();
+        self.dashboard.turn_failed.set(p.is_none());
+        p
+    }
+}
+
 impl Glove {
     /// O Dock montado na GPU, da frente para o fundo: nome, indicadores, ícones,
     /// divisórias e a prateleira.
@@ -817,7 +884,23 @@ impl Glove {
                 out.extend(mem_alpha(renderer, (0, sh - glove_paint::widgets::BAR_H as i32).into(), t, sc, a));
             }
             let m = glove_paint::widgets::M as i32;
+            // The clock's hands, turned by the GPU over its face (the CPU draws nothing a second).
+            let turn = dash.clock_parts.as_ref().filter(|_| !dash.turn_failed.get()).and_then(|p| Some((p, self.turn_program(renderer)?)));
             for w in dash.widgets.iter().rev() {
+                if let (glove_paint::widgets::WidgetKind::Clock, Some(((_, parts), prog))) = (w.kind, &turn) {
+                    let at = (w.x - m, w.y - m);
+                    out.extend(mem_alpha(renderer, at.into(), &parts.glass, sc, a));
+                    let (cx, cy) = glove_paint::widgets::clock_center();
+                    let pivot = ((at.0 as f64 + cx as f64) * sc, (at.1 as f64 + cy as f64) * sc);
+                    let n = crate::shell::local_now();
+                    let angles = glove_paint::widgets::clock_angles(n.4, n.5, n.6);
+                    // Second hand on top, the hour hand at the bottom.
+                    for k in (0..parts.hands.len()).rev() {
+                        let (tex, (px, py)) = &parts.hands[k];
+                        let corner = (pivot.0 - *px as f64 * sc, pivot.1 - *py as f64 * sc);
+                        out.extend(turned(renderer, prog, tex, corner, pivot, angles[k] as f64, 1.0, dash.alpha, sc, None));
+                    }
+                }
                 if let Some((_, t)) = &w.tex {
                     out.extend(mem_alpha(renderer, (w.x - m, w.y - m).into(), t, sc, a));
                 }
@@ -1350,23 +1433,7 @@ impl Glove {
         if p.pieces.is_empty() {
             return;
         }
-        let program = {
-            let mut cache = self.effects.borrow_mut();
-            cache
-                .fan
-                .get_or_insert_with(|| {
-                    let names = [
-                        UniformName::new("size", UniformType::_2f),
-                        UniformName::new("pivot", UniformType::_2f),
-                        UniformName::new("tex_size", UniformType::_2f),
-                        UniformName::new("pivot_tex", UniformType::_2f),
-                        UniformName::new("angle", UniformType::_1f),
-                        UniformName::new("zoom", UniformType::_1f),
-                    ];
-                    renderer.compile_custom_texture_shader(FAN_SHADER, &names).map_err(|e| tracing::warn!("leque da pilha não compilou: {e:?}")).ok()
-                })
-                .clone()
-        };
+        let program = self.turn_program(renderer);
         let m = glove_paint::chrome::STACK_SHADOW as f64;
         // The fan's corner (with the shadow margin) on this screen, in pixels.
         let base = ((p.origin.x - origin.x) as f64 - m, (p.origin.y - origin.y) as f64 - m);
@@ -1380,42 +1447,8 @@ impl Glove {
             let at = ((base.0 + slot.at.0 as f64) * sc, (base.1 + slot.at.1 as f64) * sc);
             let piv = ((base.0 + slot.pivot.0 as f64) * sc, (base.1 + slot.pivot.1 as f64) * sc);
             let a = (slot.deg as f64).to_radians();
-            let (c, s) = (a.cos(), a.sin());
-            // The box of the turned piece, in whole pixels (one more around, for the smooth edge).
-            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-            for (cx, cy) in [(0.0, 0.0), (tw, 0.0), (0.0, th), (tw, th)] {
-                let (dx, dy) = (at.0 + cx * zoom - piv.0, at.1 + cy * zoom - piv.1);
-                let (x, y) = (piv.0 + c * dx - s * dy, piv.1 + s * dx + c * dy);
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x);
-                y1 = y1.max(y);
-            }
-            let (x0, y0) = (x0.floor() - 1.0, y0.floor() - 1.0);
-            let (x1, y1) = (x1.ceil() + 1.0, y1.ceil() + 1.0);
-            if screen.is_some_and(|(w, h)| x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h) {
-                continue;
-            }
-            let Some(buf) = tex.upload(renderer) else { continue };
-            let src = Rectangle::from_size((tw, th).into());
-            let lw = ((x1 - x0) / sc).ceil().max(1.0) as i32;
-            let lh = ((y1 - y0) / sc).ceil().max(1.0) as i32;
-            // The size the element takes on the screen (as smithay rounds it).
-            let pw = (x0 + lw as f64 * sc).round() - x0;
-            let ph = (y0 + lh as f64 * sc).round() - y0;
-            let el = TextureRenderElement::from_texture_buffer((x0, y0), &buf, Some(slot.alpha), Some(src), Some((lw, lh).into()), Kind::Unspecified);
             match &program {
-                Some(prog) => {
-                    let uniforms = vec![
-                        Uniform::new("size", [pw as f32, ph as f32]),
-                        Uniform::new("pivot", [(piv.0 - x0) as f32, (piv.1 - y0) as f32]),
-                        Uniform::new("tex_size", [tw as f32, th as f32]),
-                        Uniform::new("pivot_tex", [((piv.0 - at.0) / zoom) as f32, ((piv.1 - at.1) / zoom) as f32]),
-                        Uniform::new("angle", a as f32),
-                        Uniform::new("zoom", zoom as f32),
-                    ];
-                    out.push(GloveElement::Shader(TextureShaderElement::new(el, prog.clone(), uniforms)));
-                }
+                Some(prog) => out.extend(turned(renderer, prog, tex, at, piv, a, zoom, slot.alpha, sc, screen)),
                 // Without the program: the pieces straight, in their places.
                 None => out.extend(mem_part(renderer, ((at.0 / sc) as f32, (at.1 / sc) as f32), tex, sc, slot.alpha, None, ((tw / k) as f32, (th / k) as f32))),
             }

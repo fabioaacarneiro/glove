@@ -2164,7 +2164,10 @@ Editor), não o Dock. A ordem passou a ser esta:
     (volume, brilho, notificações), bloqueio, telas de saída, mesas, pilhas, Launchpad (destaque,
     bolinhas) e widgets do Painel gravados como lista (`chrome::gpu_canvas`). Ficam na CPU os
     cursores e o que lê os próprios pixels (recortes, miniaturas, papel de parede, protetor).
-    Próximo: as imagens dentro das listas (ícones) e os ponteiros do relógio girados na placa.
+  - [x] Ícones e relógio pela placa (Glove OS 0.15.97): os ícones guardados (do Glove e dos
+    temas) entram na lista só como referência, e a placa guarda a textura (`draw_frozen`). Os
+    ponteiros do relógio do Painel são girados pela placa, e o mostrador só é desenhado quando
+    a cidade, o tema ou a escala mudam (Painel aberto: ~2–3 ms → ~0,26 ms por segundo).
   - [ ] Bateria.
 
 ## Fase 28 — Editor de Texto que cresce: um "Writer" com vários tipos de documento (pedido de 01/12/2026)

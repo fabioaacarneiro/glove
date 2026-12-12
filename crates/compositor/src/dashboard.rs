@@ -123,6 +123,20 @@ pub struct Dashboard {
     /// The city of the time zone (for the Clock), looked up once a second while the
     /// Dashboard is open instead of at every frame.
     tz_city: String,
+    /// The program that turns textures did not compile: the clock is drawn whole on the CPU,
+    /// hands included (see `Glove::turn_program`).
+    pub turn_failed: std::cell::Cell<bool>,
+    /// The clock's pieces the GPU turns (made once per theme and scale): key and pieces.
+    pub clock_parts: Option<(u64, ClockParts)>,
+}
+
+/// The hands of the Dashboard clock and what goes over them: the face (without the hands)
+/// is the widget's own texture; each second the GPU only turns the hands.
+pub struct ClockParts {
+    pub glass: Tex,
+    /// Hour, minute and second: the texture (pointing at 12) and the point it turns around
+    /// (points, in it).
+    pub hands: Vec<(Tex, (f32, f32))>,
 }
 
 /// The file with the widgets, in the configuration folder of Glove.
@@ -546,12 +560,15 @@ impl Glove {
         let editing = self.dashboard.editing_city.clone();
         let cpu = self.dashboard.cpu;
         let mem = self.dashboard.mem.clone();
+        // The clock's hands turned by the GPU: its face is drawn only when the city changes.
+        let turn = !self.dashboard.turn_failed.get();
         for (i, w) in self.dashboard.widgets.iter_mut().enumerate() {
             use std::hash::{Hash, Hasher};
             let mut k = std::collections::hash_map::DefaultHasher::new();
             tgen.hash(&mut k);
             let focused = focus == Some(i);
             match w.kind {
+                WidgetKind::Clock if turn => (&clock_city, sc.to_bits()).hash(&mut k),
                 WidgetKind::Clock => (h, m, s).hash(&mut k),
                 WidgetKind::Calendar => (today, w.cal_shown).hash(&mut k),
                 WidgetKind::Calculator => (&w.calc.display, w.calc.pressed, w.calc.memory != 0.0).hash(&mut k),
@@ -568,6 +585,7 @@ impl Glove {
                 continue;
             }
             let c = match w.kind {
+                WidgetKind::Clock if turn => wg::clock_face(&self.fonts, &clock_city, sc),
                 WidgetKind::Clock => wg::clock(&self.fonts, h, m, s, &clock_city, sc),
                 WidgetKind::Calendar => wg::calendar(&self.fonts, today, w.cal_shown.unwrap_or((today.0, today.1)), sc),
                 WidgetKind::Calculator => wg::calculator(&self.fonts, &w.calc.display.replace(',', glove_config::virgula()), w.calc.pressed, w.calc.memory != 0.0, sc),
@@ -582,6 +600,13 @@ impl Glove {
                 WidgetKind::Dictionary => wg::dictionary(&self.fonts, &w.text, focused, sc),
             };
             w.tex = c.map(|c| (key, to_tex(c)));
+        }
+        let key = tgen ^ (sc.to_bits() as u64) << 1;
+        let has_clock = self.dashboard.widgets.iter().any(|w| w.kind == WidgetKind::Clock);
+        if turn && has_clock && self.dashboard.clock_parts.as_ref().map(|p| p.0) != Some(key) {
+            let glass = wg::clock_glass(sc).map(to_tex);
+            let hands: Vec<(Tex, (f32, f32))> = (0..3).filter_map(|k| wg::clock_hand(k, sc).map(|(c, p)| (to_tex(c), p))).collect();
+            self.dashboard.clock_parts = glass.filter(|_| hands.len() == 3).map(|glass| (key, ClockParts { glass, hands }));
         }
         let key = (sw, tgen);
         if self.dashboard.bar && self.dashboard.bar_tex.as_ref().map(|t| t.0) != Some(key) {
