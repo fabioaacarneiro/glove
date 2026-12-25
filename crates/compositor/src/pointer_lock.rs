@@ -39,6 +39,9 @@ enum Kind {
 
 impl PointerConstraintsHandler for Glove {
     fn new_constraint(&mut self, _surface: &WlSurface, _pointer: &PointerHandle<Self>) {
+        // The Xwayland swaps a lock for a confinement (and back) as the game warps and
+        // stops warping the X cursor: the pointer goes first where the lock ended.
+        self.apply_lock_hint();
         self.update_pointer_constraint();
     }
 
@@ -162,6 +165,33 @@ impl Glove {
             .find(|w| w.wl_surface().is_some_and(|ws| ws.client() == s.client()))
             .map(|w| crate::shell::window_info(w).1)
             .unwrap_or_default()
+    }
+
+    /// A lock that ended (the app let it go): the pointer goes where the app said it was
+    /// (the hint), as the protocol asks. Without it, the next motion went from where the lock
+    /// began to the place the X cursor really is: a jump the game took as a sudden turn
+    /// of the camera (a half turn at once).
+    pub fn apply_lock_hint(&mut self) {
+        let Some((hs, at)) = self.pointer_lock.hint.clone() else { return };
+        if self.pointer_constrained_locked() {
+            return;
+        }
+        self.pointer_lock.hint = None;
+        let Some((s, origin)) = self.pointer_surface() else { return };
+        if s != hs {
+            return;
+        }
+        let pos = self.clamp_to_outputs(origin + at);
+        if pos == self.pointer_pos {
+            return;
+        }
+        self.pointer_pos = pos;
+        if let Some(p) = self.seat.get_pointer() {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            p.motion(self, Some((s, origin)), &smithay::input::pointer::MotionEvent { location: pos, serial, time: 0 });
+            p.frame(self);
+        }
+        self.dirty = true;
     }
 
     /// Super+Esc: solta a trava ativa (e o ponteiro vai para onde o app pediu). Verdadeiro

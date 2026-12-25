@@ -1387,6 +1387,7 @@ impl Glove {
         if self.pointer_constrained() {
             self.update_pointer_constraint();
         }
+        self.apply_lock_hint();
         let to = self.clamp_to_outputs(self.pointer_pos + delta);
         let pos = self.constrain_motion(to, delta, unaccel, utime);
         if pos == self.pointer_pos && self.pointer_constrained() {
