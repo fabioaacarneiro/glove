@@ -46,7 +46,15 @@ impl PointerConstraintsHandler for Glove {
     }
 
     fn cursor_position_hint(&mut self, surface: &WlSurface, _pointer: &PointerHandle<Self>, location: Point<f64, Logical>) {
-        self.pointer_lock.hint = Some((surface.clone(), location));
+        // Smithay hands the hint in the client's units: the Xwayland's are the screen's
+        // pixels with `x11_native` (1.5 × the points at 1.5×). Taken as points, the pointer
+        // went far from the game's cursor, and the game turned the camera by the jump.
+        let k = surface
+            .client()
+            .and_then(|c| c.get_data::<smithay::xwayland::XWaylandClientData>().map(|d| d.compositor_state.client_scale()))
+            .filter(|k| *k > 0.0)
+            .unwrap_or(1.0);
+        self.pointer_lock.hint = Some((surface.clone(), (location.x / k, location.y / k).into()));
     }
 }
 
