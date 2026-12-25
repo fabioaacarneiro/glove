@@ -13,6 +13,7 @@ mod movewin;
 mod serverswin;
 mod storewin;
 mod fontwin;
+mod keywin;
 mod fileicons;
 mod changesig;
 mod editing;
@@ -308,6 +309,10 @@ pub struct CodeApp {
     run_dir: Option<PathBuf>,
     newfile: Option<newproj::FileWin>,
     genwin: Option<generate::GenWin>,
+    /// The window of one shortcut (Preferências ▸ Atalhos).
+    keywin: Option<keywin::KeyWin>,
+    /// An account of the Claude Code to log in (the main window opens the terminal).
+    claude_login: Option<crate::core::claude_accounts::Account>,
     runwin: Option<runwin::RunWin>,
     movewin: Option<movewin::MoveWin>,
     /// The Extensions window.
@@ -594,6 +599,8 @@ impl CodeApp {
             run_dir: None,
             newfile: None,
             genwin: None,
+            keywin: None,
+            claude_login: None,
             runwin: None,
             movewin: None,
             storewin: None,
@@ -1932,9 +1939,21 @@ impl CodeApp {
                 self.open_file(&path, None);
                 self.redraw_main = true;
             }
-            prefs::Ask::Keymap => {
-                self.keymap = commands::keymap(&settings::load_keymap(&settings::keymap_path()));
+            prefs::Ask::ClaudeLogin(a) => {
+                self.claude_login = Some(a);
                 self.redraw_main = true;
+            }
+            prefs::Ask::AgentAccount => {
+                self.s.agent_account = s.agent_account.clone();
+                if let Err(e) = self.s.save() {
+                    self.say(e.to_string());
+                }
+                self.agent_restart();
+                self.redraw_main = true;
+            }
+            prefs::Ask::EditKey(id) => {
+                self.keywin = Some(keywin::KeyWin::new(id));
+                ui.open_dialog_window(keywin::WIN, keywin::window());
             }
             prefs::Ask::Run(cmd) => {
                 self.run_main.push(cmd);
@@ -3100,6 +3119,27 @@ impl CodeApp {
             }
             return;
         }
+        if ui.window_id() == keywin::WIN {
+            let Some(w) = &mut self.keywin else {
+                ui.close = true;
+                return;
+            };
+            match w.ui(ui) {
+                keywin::Done::None => {}
+                keywin::Done::Close => {
+                    self.keywin = None;
+                    ui.close = true;
+                }
+                keywin::Done::Changed => {
+                    self.keymap = commands::keymap(&settings::load_keymap(&settings::keymap_path()));
+                    if let Some(p) = &mut self.prefs {
+                        p.keymap_changed();
+                    }
+                    ui.redraw_all_windows();
+                }
+            }
+            return;
+        }
         if ui.window_id() == fontwin::WIN {
             let Some(w) = &mut self.fontwin else {
                 ui.close = true;
@@ -3176,6 +3216,10 @@ impl CodeApp {
         }
         for c in std::mem::take(&mut self.run_main) {
             self.run(ui, c);
+        }
+        if let Some(a) = self.claude_login.take() {
+            let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into());
+            self.run_in_terminal(ui, &dir, &crate::core::claude_accounts::login_command(&a));
         }
         self.redraw_main = false;
         if !self.fds_registered {
@@ -3713,6 +3757,9 @@ impl glove_ui::App for CodeApp {
         if id == storewin::WIN {
             self.storewin = None;
         }
+        if id == keywin::WIN {
+            self.keywin = None;
+        }
         if id == fontwin::WIN {
             self.fontwin = None;
         }
@@ -3740,7 +3787,7 @@ impl glove_ui::App for CodeApp {
     }
 
     fn close_window(&mut self, id: u32) -> bool {
-        if id == prefs::WIN || id == newproj::PROJECT_WIN || id == newproj::FILE_WIN || id == generate::WIN || id == runwin::WIN || id == movewin::WIN || id == changesig::WIN || id == storewin::WIN || id == serverswin::WIN || id == fontwin::WIN {
+        if id == prefs::WIN || id == newproj::PROJECT_WIN || id == newproj::FILE_WIN || id == generate::WIN || id == runwin::WIN || id == movewin::WIN || id == changesig::WIN || id == storewin::WIN || id == serverswin::WIN || id == fontwin::WIN || id == keywin::WIN {
             return true;
         }
         self.close_requested()
@@ -3811,7 +3858,8 @@ impl glove_ui::App for CodeApp {
                     item("search.project", tr!("Buscar no Projeto")),
                     MenuItem::Separator,
                     item("lsp.complete", tr!("Sugerir")),
-                    item("lsp.actions", tr!("Correção Rápida…")),
+                    item("lsp.actions", tr!("Correção Rápida e Ações…")),
+                    item("lsp.generate", tr!("Gerar…")),
                     item("lsp.rename", tr!("Renomear o Símbolo…")),
                     item("lsp.organize_imports", tr!("Organizar os Imports")),
                     item("lsp.format", tr!("Formatar o Documento")),

@@ -12022,3 +12022,123 @@ msgstr "at full speed during the game"
 #: crates/info/src/linux.rs
 msgid "no modo normal ({}): veja o GameMode em Preferências ▸ Jogos"
 msgstr "in the normal mode ({}): see GameMode in Preferences ▸ Games"
+msgid "\"{}\" ficou sem esse atalho."
+msgstr "\"{}\" no longer has that shortcut."
+
+msgid "Adicionar Conta…"
+msgstr "Add Account…"
+
+msgid "Atalho agora: {}"
+msgstr "Shortcut now: {}"
+
+msgid "Atalho de fábrica: {}"
+msgstr "Factory shortcut: {}"
+
+msgid "Claude"
+msgstr "Claude"
+
+msgid "Clique num comando para trocar o atalho, voltar ao de fábrica ou deixá-lo sem atalho."
+msgstr "Click a command to change its shortcut, go back to the factory one or leave it with none."
+
+msgid "Conta do Claude: {}. A conversa começa de novo com ela."
+msgstr "Claude account: {}. The conversation starts over with it."
+
+msgid "Conta principal ({})"
+msgstr "Main account ({})"
+
+msgid "Contas do Claude Code"
+msgstr "Claude Code accounts"
+
+msgid "Correção Rápida e Ações (a lâmpada)…"
+msgstr "Quick Fix and Actions (the light bulb)…"
+
+msgid "Correção Rápida e Ações…"
+msgstr "Quick Fix and Actions…"
+
+msgid "Entrar de Novo…"
+msgstr "Sign In Again…"
+
+msgid "Entrar…"
+msgstr "Sign In…"
+
+msgid "Escolhas do painel"
+msgstr "Choices of the panel"
+
+msgid "Gerar…"
+msgstr "Generate…"
+
+msgid "Gerar… (getters, setters, construtores, toString)"
+msgstr "Generate… (getters, setters, constructors, toString)"
+
+msgid "O Claude Code não está instalado (claude.ai/install.sh)."
+msgstr "Claude Code is not installed (claude.ai/install.sh)."
+
+msgid "O Claude Code não está instalado."
+msgstr "Claude Code is not installed."
+
+msgid "O Claude Code, pelo adaptador do ACP (instalado com o npm na sua pasta); sem o Node.js, o próprio claude -p."
+msgstr "Claude Code, through the ACP adapter (installed with npm in your folder); without Node.js, claude -p itself."
+
+msgid "O limite desta conta acabou? Em Preferências ▸ Claude, marque outra conta (ou adicione uma): o painel continua com ela."
+msgstr "Did this account run out of its limit? In Preferences ▸ Claude, select another account (or add one): the panel goes on with it."
+
+msgid "O login abre no terminal do editor; depois clique em Atualizar."
+msgstr "The login opens in the editor's terminal; then click Refresh."
+
+msgid "O login da conta nova abre no terminal do editor; depois clique em Atualizar e marque a conta."
+msgstr "The new account's login opens in the editor's terminal; then click Refresh and select the account."
+
+msgid "O modo, o modelo e o esforço escolhidos no alto do painel ficam guardados para as próximas conversas. Nenhum escolhido ainda: valem os do Claude Code."
+msgstr "The mode, model and effort chosen at the top of the panel are kept for the next conversations. None chosen yet: Claude Code's apply."
+
+msgid "O modo, o modelo e o esforço escolhidos no alto do painel valem para as próximas conversas:"
+msgstr "The mode, model and effort chosen at the top of the panel apply to the next conversations:"
+
+msgid "O painel do agente usa a conta marcada. Cada conta tem a sua própria pasta do Claude Code, com o login, as configurações e o histórico. Quando o limite de uma acaba, marque outra: a conversa começa de novo com ela."
+msgstr "The agent panel uses the selected account. Each account has its own Claude Code folder, with its login, settings and history. When one runs out of its limit, select another: the conversation starts over with it."
+
+msgid "Para uma combinação de duas (Ctrl+K Ctrl+D), aperte a segunda logo depois. Esc desiste."
+msgstr "For a combination of two (Ctrl+K Ctrl+D), press the second right after. Esc gives up."
+
+msgid "Programa do agente"
+msgstr "Agent program"
+
+msgid "Restaurar o Padrão"
+msgstr "Restore Default"
+
+msgid "Sem login."
+msgstr "Not signed in."
+
+msgid "Situação"
+msgstr "Status"
+
+msgid "Trocar…"
+msgstr "Change…"
+
+msgid "Vendo quem está conectado…"
+msgstr "Checking who is signed in…"
+
+msgid "Voltar aos do Claude Code"
+msgstr "Back to Claude Code's"
+
+msgid "de fábrica"
+msgstr "factory"
+
+msgid "em uso no painel"
+msgstr "in use in the panel"
+
+msgid "mudado por você"
+msgstr "changed by you"
+
+msgid "nenhum"
+msgstr "none"
+
+msgid "plano {}"
+msgstr "plan {}"
+
+msgid "{} ({}), pelo \"agent_servers\" do settings.json."
+msgstr "{} ({}), through \"agent_servers\" in settings.json."
+
+msgid "{} hoje é de \"{}\": passa a ser deste."
+msgstr "{} belongs to \"{}\" now: it becomes this one's."
+

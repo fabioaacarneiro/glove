@@ -123,6 +123,7 @@ Glove Code does for Java what you expect of Eclipse, IntelliJ and VS Code: the J
 - Run ▸ Test (Ctrl+Shift+F10) runs the tests with Maven or Gradle (the project's mvnw and gradlew when it has them): those of the open class if it is a test class, otherwise all of them.
 - A green ▶ in the gutter, beside main, runs the class; beside a @Test it runs only that test, and the double ▶ on the line of the class runs all its tests.
 - Ctrl+click on a line of the terminal that points to the code (the stack of an exception, at com.example.App.main(App.java:6), or an error of javac and Maven) opens the file at that line.
+- Alt+Insert (Edit ▸ Generate…) shows only what generates code, on any line of the class; Alt+Enter also opens the light bulb, as in IntelliJ.
 - Ctrl+. on the line of the class or of a field brings Generate: Getters and Setters…, Constructors…, toString()…, hashCode() and equals()…, Override/Implement Methods… and Delegate Methods… (the methods of a field that the class passes on to it) open a window with the fields (or the methods) to tick; the generated code comes formatted.
 - Ctrl+. with some code selected brings the refactorings: extract to a variable, field, constant or method, surround with try/catch and the others. After an extraction, Rename opens on the new name: type it and press Enter.
 - Run ▸ Run Configurations… keeps, per project, the arguments of the program and of the VM, the environment variables, the Spring profiles (dev, local) and the JDK of each configuration; Run uses the chosen one. A project with the .vscode/launch.json of the VS Code comes with its configurations.
@@ -175,6 +176,7 @@ The JAVA tab of the side bar shows in Java projects:
 - Ctrl+I asks for a change in the selection (or the line): write what you want and Enter; the change shows up in place, and Enter accepts, Esc discards.
 - Claude: Ask About the Selection (Ctrl+Shift+P) takes the selection and its problems to the conversation; Claude: Ask About the Problems and Claude: Ask About the Test Output take the errors of the project and what the last test (or run) showed.
 - The agent also asks Glove Code through MCP: the problems of the language servers, the open files, the selection, the symbols, the terminal output, and opening a file at a line.
+- Preferences ▸ Claude shows the Claude Code accounts: the main one (the system's, ~/.claude) and the others you add, each with the e-mail, plan and organization of who is logged in. The selected one is the one the panel uses; selecting another (when one runs out of its limit, say) starts the conversation over with it. Sign In… opens the login in the editor's terminal; Sign Out logs out; Add Account… creates a new account (a Claude Code folder of its own, with its login, settings and history) and opens the login. The remembered mode, model and effort are there too, with Back to Claude Code's.
 - Another agent that speaks ACP (Agent Client Protocol) comes in through "agent_servers" in settings.json, as in Zed: { "My agent": { "command": "…", "args": [], "env": {} } }.
 
 ## Web in Glove Code
@@ -213,7 +215,7 @@ The JAVA tab of the side bar shows in Java projects:
 
 ## Shortcuts
 
-The default shortcuts, as in VS Code; Settings ▸ Shortcuts (Ctrl+,) shows the ones in effect and changes any of them.
+The default shortcuts, as in VS Code. Settings ▸ Shortcuts (Ctrl+,) lists every command, with its shortcuts now and whether you changed it, with nothing cut. A click on a command opens its window: Change… records the new keys (one, or two in a row, like Ctrl+K Ctrl+D), Restore Default goes back to the factory one and Clear leaves the command with no shortcut.
 
 - File: Ctrl+N New File · Ctrl+O Open File… · Ctrl+R Open Recent… · Ctrl+Shift+N New Window · Ctrl+S Save · Ctrl+Shift+S Save As… · Ctrl+Alt+S Save All · Ctrl+W or Ctrl+F4 Close Tab · Ctrl+Shift+T Reopen Closed Tab
 - Window: Ctrl+Q Quit Glove Code · Ctrl+Shift+P or F1 Show All Commands · Ctrl+, Preferences · Ctrl+Shift+X Extensions · Ctrl+K Ctrl+T Color Theme…
@@ -221,7 +223,7 @@ The default shortcuts, as in VS Code; Settings ▸ Shortcuts (Ctrl+,) shows the 
 - Find: Ctrl+F Search · Ctrl+H Replace · F3 Next · Shift+F3 Previous · Ctrl+Shift+F Find in Project
 - View: Ctrl+Shift+E Files · Ctrl+Shift+J Java · Ctrl+B Show or Hide the Sidebar · Ctrl+` or Ctrl+' or Ctrl+J Terminal · Ctrl+Shift+` New Terminal · Ctrl+= or Ctrl++ Bigger Font · Ctrl+- Smaller Font · Ctrl+0 Normal Font Size · Ctrl+Shift+[ Fold Region · Ctrl+Shift+] Unfold Region · Ctrl+K Ctrl+L Toggle Fold of the Region · Ctrl+K Ctrl+0 Fold All · Ctrl+K Ctrl+1 Fold Level 1 · Ctrl+K Ctrl+2 Fold Level 2 · Ctrl+K Ctrl+3 Fold Level 3 · Ctrl+K Ctrl+J Unfold All · Alt+Z Toggle Soft Wrap · Ctrl+K Z Zen Mode
 - Edit: Ctrl+/ Toggle Line Comment · Shift+Alt+Down Copy Line Down · Shift+Alt+Up Copy Line Up · Alt+Down Move Line Down · Alt+Up Move Line Up · Ctrl+Shift+K Delete Line · Ctrl+Enter New Line Below · Ctrl+Shift+Enter New Line Above · Ctrl+] Indent · Ctrl+[ Outdent · Ctrl+D Add Cursor to Next Occurrence · Ctrl+Shift+L Cursors on All Occurrences · Ctrl+K Ctrl+D Skip to Next Occurrence · Alt+Shift+Right Expand Selection · Alt+Shift+Left Shrink Selection · Ctrl+U Undo the Last Cursor Move · Alt+Shift+A Block Comment · Ctrl+K Ctrl+X Trim Trailing Whitespace
-- Language: Ctrl+K Ctrl+F Format Selection · Ctrl+Space Suggest (Code Completion) · Ctrl+Shift+Space Show Signature · Ctrl+K Ctrl+I Show Documentation · F12 Go to Definition · Ctrl+F12 Go to Implementations · Shift+F12 or Alt+Shift+F12 Find All References · Ctrl+Alt+H or Shift+Alt+H Call Hierarchy · Ctrl+Alt+U Type Hierarchy · Ctrl+. Quick Fix… · Alt+Shift+O Organize Imports · Ctrl+Shift+I or Alt+Shift+F Format Document · F2 Rename Symbol · F8 Go to Next Problem · Shift+F8 Go to Previous Problem · Ctrl+Shift+M Problems
+- Language: Ctrl+K Ctrl+F Format Selection · Ctrl+Space Suggest (Code Completion) · Ctrl+Shift+Space Show Signature · Ctrl+K Ctrl+I Show Documentation · F12 Go to Definition · Ctrl+F12 Go to Implementations · Shift+F12 or Alt+Shift+F12 Find All References · Ctrl+Alt+H or Shift+Alt+H Call Hierarchy · Ctrl+Alt+U Type Hierarchy · Ctrl+. or Alt+Enter Quick Fix and Actions (the light bulb)… · Alt+Insert Generate… · Alt+Shift+O Organize Imports · Ctrl+Shift+I or Alt+Shift+F Format Document · F2 Rename Symbol · F8 Go to Next Problem · Shift+F8 Go to Previous Problem · Ctrl+Shift+M Problems
 - Run and Java: F5 or Ctrl+F5 Run · Ctrl+Shift+R Task… · Ctrl+Alt+R Run the Last Task · Ctrl+Shift+F10 Test
 - Claude: Ctrl+Alt+I or Ctrl+Shift+? Show the Agent Panel · Ctrl+I Ask for a Change in the Selection
 

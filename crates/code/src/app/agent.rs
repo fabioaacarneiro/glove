@@ -132,6 +132,8 @@ pub(super) struct AgentPanel {
     pub anim: f32,
     conn: Option<Conn>,
     pub error: Option<String>,
+    /// The note of how to change accounts was shown (once per connection).
+    limit_told: bool,
     installing: Option<(std::process::Child, Instant)>,
     pub items: Vec<Item>,
     scroll: f32,
@@ -173,6 +175,7 @@ impl AgentPanel {
             anim: 0.0,
             conn: None,
             error: None,
+            limit_told: false,
             installing: None,
             items: Vec::new(),
             scroll: 0.0,
@@ -343,7 +346,8 @@ impl CodeApp {
                 // No Node: the Claude Code alone, through `claude -p` (the fallback).
                 if let Some(claude) = crate::core::claudep::claude_program() {
                     let exe = gcode_program();
-                    let env = vec![("GLOVE_CODE_SERVER".to_string(), "claude-p".to_string()), ("GLOVE_CLAUDE".to_string(), claude.display().to_string())];
+                    let mut env = vec![("GLOVE_CODE_SERVER".to_string(), "claude-p".to_string()), ("GLOVE_CLAUDE".to_string(), claude.display().to_string())];
+                    env.extend(crate::core::claude_accounts::env_of(&crate::core::claude_accounts::active(&self.s.agent_account)));
                     self.agent_spawn(&exe, &[], &env, &root, tr!("Claude Code (claude -p)").to_string());
                     return;
                 }
@@ -360,8 +364,33 @@ impl CodeApp {
                 env.push(("CLAUDE_CODE_EXECUTABLE".into(), c.display().to_string()));
             }
         }
+        // The account in use (Preferências ▸ Claude): its own folder of the Claude Code.
+        if !env.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR") {
+            env.extend(crate::core::claude_accounts::env_of(&crate::core::claude_accounts::active(&self.s.agent_account)));
+        }
         let name = self.s.agent_servers.first().map(|a| a.0.clone()).unwrap_or_else(|| "Claude Code".into());
         self.agent_spawn(&program, &args, &env, &root, name);
+    }
+
+    /// The limit of the account ran out ("usage limit reached", "hit your limit"): how to go
+    /// on with another one.
+    fn limit_hint(&mut self, text: &str) {
+        let l = text.to_lowercase();
+        if self.agent.limit_told || !(l.contains("usage limit") || l.contains("hit your limit") || l.contains("limit reached") || l.contains("rate limit") || l.contains("limite de uso")) {
+            return;
+        }
+        self.agent.limit_told = true;
+        self.agent.push(Entry::Note(tr!("O limite desta conta acabou? Em Preferências ▸ Claude, marque outra conta (ou adicione uma): o painel continua com ela.").to_string()));
+    }
+
+    /// Another account (or the same, logged in again): the agent starts over with it, in a
+    /// new conversation.
+    pub(super) fn agent_restart(&mut self) {
+        self.agent.limit_told = false;
+        if self.agent.conn.take().is_some() {
+            self.agent.push(Entry::Note(tr!("Conta do Claude: {}. A conversa começa de novo com ela.", account_label(&crate::core::claude_accounts::active(&self.s.agent_account))).to_string()));
+            self.agent_start();
+        }
     }
 
     fn agent_spawn(&mut self, program: &Path, args: &[String], env: &[(String, String)], root: &Path, name: String) {
@@ -803,6 +832,7 @@ impl CodeApp {
                     format!("{what}: {message}")
                 };
                 self.agent.push(Entry::Note(m));
+                self.limit_hint(&message);
             }
             E::Exited { log } => {
                 let last: Vec<String> = log.iter().rev().filter(|l| !l.trim().is_empty()).take(3).cloned().collect::<Vec<_>>().into_iter().rev().collect();
@@ -826,6 +856,9 @@ impl CodeApp {
                         self.agent.push(Entry::User(text));
                     }
                     return;
+                }
+                if who == Who::Agent {
+                    self.limit_hint(&text);
                 }
                 match self.agent.items.last_mut() {
                     Some(it @ Item { e: Entry::Text { .. }, .. }) if matches!(&it.e, Entry::Text { who: w, .. } if *w == who) => {
@@ -1817,8 +1850,8 @@ impl CodeApp {
             self.agent.input = CodeDoc::new("");
             self.agent.push(Entry::Note(tr!("O login abre no terminal: siga o que ele pede, depois volte e escreva de novo.").to_string()));
             let dir = self.agent_root();
-            let claude = crate::core::claudep::claude_program().map(|p| p.display().to_string()).unwrap_or_else(|| "claude".into());
-            self.run_in_terminal(ui, &dir, &format!("{claude} /login"));
+            let cmd = crate::core::claude_accounts::login_command(&crate::core::claude_accounts::active(&self.s.agent_account));
+            self.run_in_terminal(ui, &dir, &cmd);
             return;
         }
         self.agent_send();
@@ -2370,5 +2403,14 @@ mod tests {
         assert_eq!(l[3], ("fn a() {}".into(), Style::Code, Some(0)));
         assert_eq!(b[0], "fn a() {}\n");
         assert_eq!(l[4].0, "fim");
+    }
+}
+
+/// The name of an account for the window and the panel: its e-mail when known.
+pub(super) fn account_label(a: &crate::core::claude_accounts::Account) -> String {
+    if a.dir.is_none() {
+        tr!("principal").to_string()
+    } else {
+        a.name.clone()
     }
 }

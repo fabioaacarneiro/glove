@@ -2392,7 +2392,7 @@ impl CodeApp {
                     h.pinned = true;
                 }
             }
-            "lsp.actions" | "lsp.organize_imports" => {
+            "lsp.actions" | "lsp.organize_imports" | "lsp.generate" => {
                 let Some((i, s)) = self.current() else {
                     self.no_server();
                     return;
@@ -2410,16 +2410,18 @@ impl CodeApp {
                 let _ = utf8;
                 let (tab, path) = (t.id, t.path.clone().unwrap_or_default());
                 let organize = cmd == "lsp.organize_imports";
+                // Gerar…: only the actions that write code (getters, setters, constructors…).
+                let generate = cmd == "lsp.generate";
                 // Organize the imports: the main server. The fixes: all the servers of the file,
                 // each with its own problems of the line.
                 let mut asked: Vec<usize> = vec![s];
-                if !organize {
+                if !organize && !generate {
                     asked.extend(t.lsp_extra.iter().copied().filter(|&x| self.ide.servers.get(x).is_some_and(|v| v.dead.is_none() && v.client.ready && v.client.can("codeActionProvider"))));
                 }
                 let parts = self.ide.diag_parts.get(&path).cloned().unwrap_or_default();
                 for &x in &asked {
                     let diags: Vec<Diagnostic> = parts.get(&x).map(|v| v.iter().filter(|d| d.start.0 <= line && d.end.0 >= line).cloned().collect()).unwrap_or_default();
-                    let id = self.ide.servers[x].client.code_actions(&path, from, to, &diags, organize.then_some("source.organizeImports"));
+                    let id = self.ide.servers[x].client.code_actions(&path, from, to, &diags, if organize { Some("source.organizeImports") } else if generate { Some("source") } else { None });
                     self.ide.pending.insert((x, id), (Pending::Actions { auto: organize }, tab));
                 }
                 if !organize {

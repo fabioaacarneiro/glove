@@ -45,6 +45,8 @@ pub struct Settings {
     pub agent_servers: Vec<(String, String, Vec<String>, Vec<(String, String)>)>,
     /// The options of the agent's sessions chosen last (mode, model, effort).
     pub agent_options: Vec<(String, String)>,
+    /// The account of the Claude Code the panel uses (its folder; empty: the system's).
+    pub agent_account: String,
     /// The colors of the language server (types, fields, parameters) over the syntax's.
     pub semantic_tokens: bool,
     pub show_whitespace: bool,
@@ -135,6 +137,7 @@ impl Default for Settings {
             lsp_binary: Vec::new(),
             agent_servers: Vec::new(),
             agent_options: Vec::new(),
+            agent_account: String::new(),
             semantic_tokens: true,
             show_whitespace: false,
             rulers: Vec::new(),
@@ -282,6 +285,9 @@ impl Settings {
                 let env = conf.get("env").and_then(Value::as_object).map(|e| e.iter().filter_map(|(k, x)| x.as_str().map(|x| (k.clone(), x.to_string()))).collect()).unwrap_or_default();
                 s.agent_servers.push((name.clone(), cmd.to_string(), args, env));
             }
+        }
+        if let Some(a) = v.get("agent_account").and_then(Value::as_str) {
+            s.agent_account = a.to_string();
         }
         if let Some(m) = v.get("agent_session_options").and_then(Value::as_object) {
             s.agent_options = m.iter().filter_map(|(k, x)| x.as_str().map(|x| (k.clone(), x.to_string()))).collect();
@@ -508,6 +514,9 @@ impl Settings {
         }
         v["diagnostics"] = json!({ "inline": { "enabled": self.inline_diagnostics } });
         v["semantic_tokens"] = json!(self.semantic_tokens);
+        if !self.agent_account.is_empty() {
+            v["agent_account"] = json!(self.agent_account);
+        }
         if !self.agent_options.is_empty() {
             v["agent_session_options"] = Value::Object(self.agent_options.iter().map(|(k, x)| (k.clone(), json!(x))).collect());
         }
@@ -551,6 +560,13 @@ impl Settings {
                     continue;
                 }
                 obj.insert(k, val);
+            }
+            // Keys that go away when emptied (the main account, the panel's choices forgotten).
+            if self.agent_account.is_empty() {
+                obj.remove("agent_account");
+            }
+            if self.agent_options.is_empty() {
+                obj.remove("agent_session_options");
             }
         }
         let body = serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into());

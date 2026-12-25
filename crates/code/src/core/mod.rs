@@ -6,6 +6,7 @@ pub mod acp;
 pub mod acpterm;
 pub mod agentlog;
 pub mod claudep;
+pub mod claude_accounts;
 pub mod cli;
 pub mod colorizer;
 pub mod edit;

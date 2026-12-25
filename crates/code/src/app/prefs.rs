@@ -25,10 +25,11 @@ pub enum Section {
     Files,
     Terminal,
     Keys,
+    Claude,
     Import,
 }
 
-const SECTIONS: [Section; 9] = [Section::Editor, Section::Editing, Section::Completion, Section::Languages, Section::Look, Section::Files, Section::Terminal, Section::Keys, Section::Import];
+const SECTIONS: [Section; 10] = [Section::Editor, Section::Editing, Section::Completion, Section::Languages, Section::Look, Section::Files, Section::Terminal, Section::Keys, Section::Claude, Section::Import];
 
 fn name(s: Section) -> &'static str {
     match s {
@@ -40,6 +41,7 @@ fn name(s: Section) -> &'static str {
         Section::Files => tr!("Arquivos"),
         Section::Terminal => tr!("Terminal"),
         Section::Keys => tr!("Atalhos"),
+        Section::Claude => tr!("Claude"),
         Section::Import => tr!("Importar"),
     }
 }
@@ -111,6 +113,7 @@ fn others(sec: Section) -> Vec<(&'static str, &'static str)> {
         Section::Files => vec![(tr!("Salvar sozinho"), "autosave"), (tr!("Esconder na árvore"), "file_scan_exclusions")],
         Section::Terminal => vec![(tr!("Tamanho da fonte"), "terminal.font_size")],
         Section::Keys => vec![(tr!("Atalhos do teclado"), "keymap.json bindings")],
+        Section::Claude => vec![(tr!("Contas do Claude Code"), "agent_account login conta"), (tr!("Escolhas do painel"), "agent_session_options modelo modo esforço")],
         Section::Languages => vec![(tr!("Servidores das Linguagens…"), "lsp"), (tr!("Extensões…"), "extensions"), (tr!("Por linguagem"), "languages")],
         Section::Import => vec![(tr!("Importar do VS Code"), "vscode"), (tr!("Importar do Zed"), "zed"), ("settings.json", "settings.json"), ("keymap.json", "keymap.json")],
         _ => vec![],
@@ -129,12 +132,12 @@ pub struct Prefs {
     lang: usize,
     lang_rulers: String,
     lang_rulers_of: usize,
-    /// Atalhos: the search, the command whose keys are being recorded, the keymap now (the
-    /// defaults with the keymap.json), and the last message.
+    /// Atalhos: the search and the keymap now (the defaults with the keymap.json).
     keys_query: String,
-    recording: Option<&'static str>,
     keymap: Option<(std::collections::HashMap<String, &'static str>, Vec<(String, String)>)>,
-    keys_msg: String,
+    /// Claude: what each account's Claude Code says (read in threads) and the last message.
+    claude_status: crate::core::claude_accounts::Statuses,
+    claude_msg: String,
     /// The icon themes of the extensions (read when Aparência first shows).
     icon_themes: Option<Vec<String>>,
 }
@@ -149,8 +152,12 @@ pub enum Ask {
     ChooseFont,
     /// Run a command of the editor (the Servers window, the Extensions, the color theme).
     Run(&'static str),
-    /// The keymap.json changed (read the shortcuts again).
-    Keymap,
+    /// Open the window of the shortcut of this command.
+    EditKey(&'static str),
+    /// Log this account of the Claude Code in (in a terminal of the editor).
+    ClaudeLogin(crate::core::claude_accounts::Account),
+    /// The account of the agent changed: it starts over with the new one.
+    AgentAccount,
     Import(bool),
 }
 
@@ -171,9 +178,9 @@ impl Prefs {
             lang_rulers: String::new(),
             lang_rulers_of: usize::MAX,
             keys_query: String::new(),
-            recording: None,
             keymap: None,
-            keys_msg: String::new(),
+            claude_status: Default::default(),
+            claude_msg: String::new(),
             icon_themes: None,
         }
     }
@@ -444,6 +451,7 @@ impl Prefs {
                 ui.form_note(lw, tr!("O terminal tem as cores do tema do editor."));
             }
             Section::Keys => self.keys_ui(ui, ask),
+            Section::Claude => self.claude_ui(ui, s, ask),
             Section::Import => {
                 ui.label(tr!("Trazer as configurações do editor que você já usa (fonte, recuo, réguas, salvar sozinho, as opções de cada linguagem e os atalhos):"));
                 ui.space(4.0);
@@ -572,56 +580,37 @@ impl Prefs {
 }
 
 impl Prefs {
-    /// Atalhos: each command with its shortcuts; Mudar records the next keys pressed, Tirar
-    /// takes them away, Padrão goes back to the default. Written in the keymap.json.
+    /// Atalhos: every command, its shortcuts and whether it was changed, in a list with all
+    /// the text (it breaks into lines, nothing is cut); a click opens the window of the
+    /// shortcut (Trocar, Restaurar o Padrão, Limpar).
     fn keys_ui(&mut self, ui: &mut Ui, ask: &mut Ask) {
         use super::commands;
-        let file = settings::keymap_path();
         if self.keymap.is_none() {
-            let user = settings::load_keymap(&file);
+            let user = settings::load_keymap(&settings::keymap_path());
             self.keymap = Some((commands::keymap(&user), user));
-        }
-        // Recording: the next key (not a modifier alone) is the new shortcut; Esc gives up.
-        if let Some(id) = self.recording {
-            ui.drop_focus();
-            let key = ui.keys().iter().map(|k| k.combo.clone()).find(|c| !super::is_modifier(c));
-            if let Some(combo) = key {
-                self.recording = None;
-                if combo != "Escape" {
-                    let combo = commands::canonical(&combo);
-                    let (map, _) = self.keymap.as_ref().unwrap();
-                    let before = map.get(&combo).copied().filter(|c| *c != id);
-                    let zed = commands::all().into_iter().find(|c| c.id == id).and_then(|c| c.zed.first().copied()).unwrap_or(id);
-                    // The old shortcuts of the command go away (one per command, as in the VS Code).
-                    let old: Vec<String> = map.iter().filter(|(_, v)| **v == id).map(|(k, _)| k.clone()).collect();
-                    let mut res = Ok(());
-                    for k in old.iter().filter(|k| **k != combo) {
-                        res = res.and(settings::set_binding(&file, k, None));
-                    }
-                    res = res.and(settings::set_binding(&file, &combo, Some(zed)));
-                    self.keys_msg = match (res, before) {
-                        (Err(e), _) => e.to_string(),
-                        (Ok(()), Some(other)) => tr!("{} era de \"{}\": agora é deste.", commands::pretty(&combo), title_of(other)),
-                        (Ok(()), None) => String::new(),
-                    };
-                    self.keymap = None;
-                    *ask = Ask::Keymap;
-                }
-                ui.redraw = true;
-                return;
-            }
         }
         let (map, user) = self.keymap.clone().unwrap();
         ui.search_field(&mut self.keys_query, tr!("Buscar comando ou atalho"), 280.0);
         ui.space(4.0);
-        if !self.keys_msg.is_empty() {
-            ui.small(&self.keys_msg.clone());
-        }
-        ui.small(tr!("Um atalho só por tecla; as combinações de duas (Ctrl+K Ctrl+D) ficam no keymap.json."));
-        ui.space(6.0);
+        ui.small_wrapped(tr!("Clique num comando para trocar o atalho, voltar ao de fábrica ou deixá-lo sem atalho."));
+        ui.space(8.0);
         let q = self.keys_query.trim().to_lowercase();
         let file_user: std::collections::HashSet<String> = user.iter().map(|(c, _)| commands::canonical(c)).collect();
-        let mut write: Option<(Vec<(String, Option<String>)>, bool)> = None;
+        let dark = ui.theme.dark;
+        let text = ui.theme.text;
+        let dim = if dark { rgba(160, 160, 168, 255) } else { rgba(105, 105, 112, 255) };
+        let line_c = if dark { rgba(255, 255, 255, 22) } else { rgba(0, 0, 0, 22) };
+        let total = (ui.available_width() - 8.0).max(360.0);
+        // The columns share the width of the window: the command, its shortcuts, the state.
+        let (cw, kw) = (total * 0.45, total * 0.33);
+        let sw = total - cw - kw;
+        let px = 12.5;
+        let head = ui.alloc(total, 22.0);
+        for (x, t) in [(0.0, tr!("Comando")), (cw, tr!("Atalho")), (cw + kw, tr!("Situação"))] {
+            ui.fonts.draw(ui.c, t, head.x + x + 8.0, head.y + 15.0, 11.5, true, dim);
+        }
+        ui.c.fill_rect(head.x, head.y + head.h - 1.0, total, 1.0, &solid(line_c));
+        let wrap = |ui: &Ui, t: &str, w: f32| glove_ui::paint::chrome::wrap_lines(ui.fonts, t, px, false, w - 16.0);
         for c in commands::all() {
             let mut keys: Vec<String> = map.iter().filter(|(_, v)| **v == c.id).map(|(k, _)| k.clone()).collect();
             keys.sort();
@@ -629,57 +618,158 @@ impl Prefs {
             if !q.is_empty() && !c.title.to_lowercase().contains(&q) && !c.id.contains(&q) && !shown.to_lowercase().contains(&q) {
                 continue;
             }
-            // Changed by the user: one of its shortcuts is in the file, or a default was taken away.
-            let changed = keys.iter().any(|k| file_user.contains(k)) || c.keys.iter().any(|k| file_user.contains(&commands::canonical(k)));
-            ui.horizontal(|ui| {
-                ui.column(260.0, |ui| {
-                    let t = ui.fonts.ellipsize(c.title, 12.5, false, 252.0);
-                    ui.label(&t);
-                });
-                ui.column(140.0, |ui| {
-                    if self.recording == Some(c.id) {
-                        ui.label(tr!("Aperte as teclas…"));
-                    } else if shown.is_empty() {
-                        ui.small("—");
-                    } else {
-                        ui.label(&shown);
-                    }
-                });
-                if self.recording == Some(c.id) {
-                    if ui.small_button(tr!("Cancelar")) {
-                        self.recording = None;
-                    }
-                } else {
-                    if ui.small_button(tr!("Mudar")) {
-                        self.recording = Some(c.id);
-                        self.keys_msg = tr!("Aperte o novo atalho de \"{}\" (Esc desiste).", c.title);
-                    }
-                    if !keys.is_empty() && ui.small_button(tr!("Tirar")) {
-                        write = Some((keys.iter().map(|k| (k.clone(), None)).collect(), false));
-                    }
-                    if changed && ui.small_button(tr!("Padrão")) {
-                        // Out of the file: its shortcuts there and the defaults taken away.
-                        let mut r: Vec<(String, Option<String>)> = keys.iter().filter(|k| file_user.contains(*k)).map(|k| (k.clone(), None)).collect();
-                        r.extend(c.keys.iter().map(|k| (commands::canonical(k), None)));
-                        write = Some((r, true));
-                    }
-                }
-            });
-        }
-        if let Some((list, reset)) = write {
-            let mut res = Ok(());
-            for (k, _) in &list {
-                res = res.and(if reset { settings::reset_binding(&file, k) } else { settings::set_binding(&file, k, None) });
+            let changed = super::keywin::changed(&map, &file_user, &c);
+            let state = if changed { tr!("mudado por você") } else { tr!("de fábrica") };
+            let t_lines = wrap(ui, c.title, cw);
+            let k_lines = if shown.is_empty() { vec!["—".to_string()] } else { wrap(ui, &shown, kw) };
+            let s_lines = wrap(ui, state, sw);
+            let n = t_lines.len().max(k_lines.len()).max(s_lines.len());
+            let r = ui.alloc(total, n as f32 * 18.0 + 10.0);
+            let hit = ui.hit(r);
+            if hit.hover {
+                ui.c.fill_rect(r.x, r.y, r.w, r.h, &solid(glove_ui::paint::draw::with_alpha(ui.theme.accent, if hit.down { 0.24 } else { 0.12 })));
             }
-            self.keys_msg = res.err().map(|e| e.to_string()).unwrap_or_default();
-            self.keymap = None;
-            *ask = Ask::Keymap;
+            for (x, lines, color, bold) in [(0.0, &t_lines, text, false), (cw, &k_lines, text, true), (cw + kw, &s_lines, if changed { text } else { dim }, false)] {
+                for (i, l) in lines.iter().enumerate() {
+                    ui.fonts.draw(ui.c, l, r.x + x + 8.0, r.y + 18.0 + i as f32 * 18.0, if bold { 12.0 } else { px }, bold, color);
+                }
+            }
+            ui.c.fill_rect(r.x, r.y + r.h - 1.0, total, 1.0, &solid(line_c));
+            if hit.clicked {
+                *ask = Ask::EditKey(c.id);
+            }
         }
     }
-}
 
-fn title_of(id: &str) -> &'static str {
-    super::commands::all().into_iter().find(|c| c.id == id).map(|c| c.title).unwrap_or("")
+    /// Claude: the accounts of the Claude Code (which one the panel uses, who is logged in each,
+    /// Entrar, Sair, Adicionar and Remover) and the choices the panel remembers.
+    fn claude_ui(&mut self, ui: &mut Ui, s: &mut Settings, ask: &mut Ask) {
+        use crate::core::claude_accounts as acc;
+        ui.label(tr!("Contas do Claude Code"));
+        ui.space(2.0);
+        ui.small_wrapped(tr!("O painel do agente usa a conta marcada. Cada conta tem a sua própria pasta do Claude Code, com o login, as configurações e o histórico. Quando o limite de uma acaba, marque outra: a conversa começa de novo com ela."));
+        ui.space(8.0);
+        let active = acc::active(&s.agent_account);
+        let dim = if ui.theme.dark { rgba(160, 160, 168, 255) } else { rgba(105, 105, 112, 255) };
+        let mut loading = false;
+        for a in acc::list() {
+            let st = self.claude_status.get(&a);
+            loading |= st.is_none();
+            let title = if a.dir.is_none() { tr!("Conta principal ({})", acc::shown_dir(&a)).to_string() } else { format!("{} ({})", a.name, acc::shown_dir(&a)) };
+            let on = a == active;
+            if ui.radio(on, &title) && !on {
+                s.agent_account = acc::setting_of(&a);
+                *ask = Ask::AgentAccount;
+            }
+            let info = match &st {
+                None => tr!("Vendo quem está conectado…").to_string(),
+                Some(x) if x.error.is_some() => x.error.clone().unwrap_or_default(),
+                Some(x) if !x.logged_in => tr!("Sem login.").to_string(),
+                Some(x) => {
+                    let mut parts = vec![if x.email.is_empty() { tr!("Conectada").to_string() } else { x.email.clone() }];
+                    if !x.plan.is_empty() {
+                        parts.push(tr!("plano {}", x.plan).to_string());
+                    }
+                    if !x.org.is_empty() {
+                        parts.push(x.org.clone());
+                    }
+                    if on {
+                        parts.push(tr!("em uso no painel").to_string());
+                    }
+                    parts.join(" · ")
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.space(24.0);
+                let w = ui.available_width();
+                for l in glove_ui::paint::chrome::wrap_lines(ui.fonts, &info, 11.5, false, w.max(120.0)) {
+                    let r = ui.alloc(w, 16.0);
+                    ui.fonts.draw(ui.c, &l, r.x, r.y + 12.0, 11.5, false, dim);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.space(24.0);
+                let logged = st.as_ref().is_some_and(|x| x.logged_in);
+                if ui.small_button(if logged { tr!("Entrar de Novo…") } else { tr!("Entrar…") }) {
+                    *ask = Ask::ClaudeLogin(a.clone());
+                    self.claude_msg = tr!("O login abre no terminal do editor; depois clique em Atualizar.").to_string();
+                }
+                if logged && ui.small_button(tr!("Sair")) {
+                    self.claude_msg = match acc::logout(&a) {
+                        Ok(()) => String::new(),
+                        Err(e) => e,
+                    };
+                    self.claude_status.refresh();
+                    if on {
+                        *ask = Ask::AgentAccount;
+                    }
+                }
+                if a.dir.is_some() && ui.small_button(tr!("Remover")) {
+                    self.claude_msg = match acc::remove(&a) {
+                        Ok(()) => String::new(),
+                        Err(e) => e.to_string(),
+                    };
+                    if on {
+                        s.agent_account.clear();
+                        *ask = Ask::AgentAccount;
+                    }
+                    self.claude_status.refresh();
+                }
+            });
+            ui.space(8.0);
+        }
+        ui.horizontal(|ui| {
+            if ui.button(tr!("Adicionar Conta…")) {
+                match acc::add() {
+                    Ok(a) => {
+                        self.claude_msg = tr!("O login da conta nova abre no terminal do editor; depois clique em Atualizar e marque a conta.").to_string();
+                        *ask = Ask::ClaudeLogin(a);
+                    }
+                    Err(e) => self.claude_msg = e.to_string(),
+                }
+                self.claude_status.refresh();
+            }
+            if ui.button(tr!("Atualizar")) {
+                self.claude_status.refresh();
+            }
+        });
+        if !self.claude_msg.is_empty() {
+            ui.space(4.0);
+            let m = self.claude_msg.clone();
+            ui.small_wrapped(&m);
+        }
+        if loading {
+            ui.wake_after(std::time::Duration::from_millis(250));
+        }
+        ui.space(16.0);
+        ui.label(tr!("Escolhas do painel"));
+        ui.space(2.0);
+        if s.agent_options.is_empty() {
+            ui.small_wrapped(tr!("O modo, o modelo e o esforço escolhidos no alto do painel ficam guardados para as próximas conversas. Nenhum escolhido ainda: valem os do Claude Code."));
+        } else {
+            ui.small_wrapped(tr!("O modo, o modelo e o esforço escolhidos no alto do painel valem para as próximas conversas:"));
+            for (k, v) in s.agent_options.clone() {
+                ui.small_wrapped(&format!("{k}: {v}"));
+            }
+            if ui.small_button(tr!("Voltar aos do Claude Code")) {
+                s.agent_options.clear();
+                *ask = Ask::Changed;
+            }
+        }
+        ui.space(16.0);
+        ui.label(tr!("Programa do agente"));
+        ui.space(2.0);
+        let prog = match s.agent_servers.first() {
+            Some((name, cmd, _, _)) => tr!("{} ({}), pelo \"agent_servers\" do settings.json.", name, cmd).to_string(),
+            None => tr!("O Claude Code, pelo adaptador do ACP (instalado com o npm na sua pasta); sem o Node.js, o próprio claude -p.").to_string(),
+        };
+        ui.small_wrapped(&prog);
+    }
+
+    /// The shortcuts changed in their window: read them again.
+    pub fn keymap_changed(&mut self) {
+        self.keymap = None;
+    }
 }
 
 /// Sets (or, with None, takes out) a key of a language's options.
