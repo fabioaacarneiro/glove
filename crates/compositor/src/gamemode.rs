@@ -50,6 +50,11 @@ impl Glove {
     /// game is in front: it does not take the keyboard and the mouse from the game (the game
     /// would stop answering until an Alt+Tab). The game's own windows (the same process) do.
     pub fn keeps_game_focus(&self, new: &smithay::desktop::Window) -> bool {
+        // Only the X11 ones (the Steam client, the helpers of Wine): a window of a Glove app
+        // (a terminal, Preferences) comes from the person, who opened it to use it.
+        if new.x11_surface().is_none() {
+            return false;
+        }
         let Some(g) = self.game_window() else { return false };
         if self.focused_window().as_ref() != Some(g) || g == new {
             return false;

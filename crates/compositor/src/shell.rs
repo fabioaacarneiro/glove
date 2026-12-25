@@ -1005,7 +1005,15 @@ impl Glove {
         }
         for w in self.x11_overlays.iter().rev() {
             if let Some(x) = w.x11_surface() {
-                if self.x11_geometry(x).to_f64().contains(pos) {
+                // A window with nothing drawn (the InputOnly one Wine maps over the whole
+                // screen to confine the mouse when a game holds it) is not under the mouse: it
+                // took every click and every movement from the game below.
+                if x.wl_surface().is_none() {
+                    continue;
+                }
+                let g = self.x11_geometry(x);
+                // Only where it takes input (its input region, a buffer there).
+                if g.to_f64().contains(pos) && w.surface_under(pos - g.loc.to_f64(), WindowSurfaceType::ALL).is_some() {
                     return Hit::Client(w.clone());
                 }
             }
