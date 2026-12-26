@@ -532,8 +532,11 @@ impl Glove {
             // Mouse e touchpad de verdade (sessão própria): movimento relativo.
             InputEvent::PointerMotion { event, .. } => {
                 // Hidden while typing: a real move brings the arrow back, not the jitter of a
-                // finger resting on the touchpad.
-                if self.typing_hide || self.game_cursor_hidden {
+                // finger resting on the touchpad. Never with the mouse held by a game: that path
+                // sent the pointer's place and no relative motion, so a key (W, A, S, D) and
+                // the mouse together threw the game's cursor from where the lock kept it to
+                // the pointer's, and the camera turned at once.
+                if (self.typing_hide || self.game_cursor_hidden) && !self.pointer_constrained() {
                     let d = event.delta();
                     let moved = TYPING_MOVED.get() + (d.x * d.x + d.y * d.y).sqrt();
                     TYPING_MOVED.set(moved);
