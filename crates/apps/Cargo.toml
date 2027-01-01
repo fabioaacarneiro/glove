@@ -20,7 +20,6 @@ glove-archive = { path = "../archive" }
 glove-welcome = { path = "../welcome" }
 glove-keychain = { path = "../keychain" }
 glove-chess = { path = "../chess" }
-glove-clock = { path = "../clock" }
 glove-contacts = { path = "../contacts" }
 glove-installer = { path = "../installer" }
 glove-messages = { path = "../messages" }

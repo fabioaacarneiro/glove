@@ -521,7 +521,6 @@ crates/monitor    Monitor (`glove-monitor`)
 crates/console   Registros (`glove-console`)     crates/info       Informações do Sistema (`glove-info`)
 crates/disks       Discos (`glove-disks`)            crates/find       Busca (`glove-find`)
 crates/shot        Captura (`glove-shot`)            crates/archive    Utilitário de Arquivo (`glove-archive`)
-crates/clock      Relógio (`glove-clock`)
 crates/chess       Xadrez (`glove-chess`)            crates/help      Ajuda (`glove-help`)
 crates/keychain     Acesso às Chaves (`glove-keychain`)
 crates/backup      Cópias de Segurança (`glove-backup`)
@@ -535,6 +534,8 @@ crates/voicerec    Gravador (`glove-voicerec`)        crates/messages   Mensagen
                    (glove_about_version)
 (fora daqui)        Caracteres (`glove-chars`): github.com/fabioaacarneiro/glove-chars, o mesmo
                    (glove_chars_version)
+(fora daqui)        Relógio (`glove-clock`): github.com/fabioaacarneiro/glove-clock, o mesmo
+                   (glove_clock_version)
 data/              sessão, greetd, Plymouth, GRUB, papéis de parede, a identidade do Glove OS e a ISO
 ci/iso.sh          monta a ISO na integração contínua (.github/workflows/iso.yml)
 ```
