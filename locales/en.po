@@ -12880,3 +12880,6 @@ msgstr "{} (lightest)"
 
 msgid "Se a imagem ficar lenta, escolha uma resolução menor. Vale na próxima vez que a seta passar."
 msgstr "If the picture is slow, choose a lower resolution. It counts the next time the pointer goes there."
+
+msgid "não foi possível abrir a imagem: {}"
+msgstr "could not open the picture: {}"

@@ -459,7 +459,7 @@ impl Contas {
             ui.set_active(true);
         });
         if choose {
-            self.file = Some(FileBrowser::open(None, &["png"]));
+            self.file = Some(FileBrowser::open(glove_config::arquivos::user_dir("PICTURES"), &glove_ui::paint::image::EXTENSIONS));
         }
         if let Some(seed) = pick {
             // Desenha o retrato num PNG (~/.face) e entrega ao AccountsService.
@@ -515,7 +515,12 @@ impl Contas {
             match ui.file_sheet(&mut fb) {
                 Some(Choice::Picked(p)) => {
                     if let Some(u) = self.current().cloned() {
-                        self.set_icon(&u, p.to_string_lossy().into_owned());
+                        // Any picture (JPEG, WebP, PNG) becomes a square PNG in ~/.face: the
+                        // login and the lock screens read it.
+                        match face_png(&p) {
+                            Ok(face) => self.set_icon(&u, face.to_string_lossy().into_owned()),
+                            Err(e) => self.message = Some((false, e)),
+                        }
                     }
                 }
                 Some(Choice::Cancelled) => {}
@@ -606,4 +611,21 @@ mod tests {
         assert_eq!(super::busctl_string("s \"Fabio Carneiro\"\n"), "Fabio Carneiro");
         assert_eq!(super::busctl_paths("ao 2 \"/org/a/User1000\" \"/org/a/User1001\"\n"), ["/org/a/User1000", "/org/a/User1001"]);
     }
+}
+
+/// The picture chosen for the account, as the login screen wants it: the middle square of it,
+/// 256 pixels, a PNG in ~/.face.
+fn face_png(src: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    const SIDE: u32 = 256;
+    let img = glove_ui::paint::image::decode(src).map_err(|e| tr!("não foi possível abrir a imagem: {}", e).to_string())?;
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let side = w.min(h);
+    let k = SIDE as f32 / side;
+    let mut out = glove_ui::paint::Pixmap::new(SIDE, SIDE).ok_or_else(|| tr!("não foi possível abrir a imagem: {}", "0×0").to_string())?;
+    let paint = glove_ui::paint::tiny_skia::PixmapPaint { quality: glove_ui::paint::tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    let t = glove_ui::paint::tiny_skia::Transform::from_row(k, 0.0, 0.0, k, -(w - side) / 2.0 * k, -(h - side) / 2.0 * k);
+    out.draw_pixmap(0, 0, img.as_ref(), &paint, t, None);
+    let face = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".face");
+    out.save_png(&face).map_err(|e| tr!("não foi possível gravar o retrato: {}", e).to_string())?;
+    Ok(face)
 }
