@@ -21,10 +21,10 @@ out_dir="$root_dir/pacotes"
 jangada_version=2.3.5
 # Glove Code (the editor, its own repository: github.com/fabioaacarneiro/glove-code): the .deb of
 # its release goes into the apt repository beside Glove, which depends on it.
-glove_code_version=1.5.23
+glove_code_version=1.5.24
 # Glove Forms (the designer of the screens, gforms; its own repository:
 # github.com/fabioaacarneiro/glove-forms): the same, its .deb beside Glove, which depends on it.
-glove_forms_version=0.3.16
+glove_forms_version=0.3.17
 # Glove Nearby (finds and pairs the computers with Glove on the network; its own repository:
 # github.com/fabioaacarneiro/glove-nearby): the same.
 glove_nearby_version=0.7.0
@@ -34,10 +34,10 @@ glove_nearby_version=0.7.0
 glove_calc_version=0.1.0
 # The Network Utility (glove-netutil; its own repository: github.com/fabioaacarneiro/glove-netutil,
 # a Glove Code project with Glove Forms screens; it was crates/netutil here): the same.
-glove_netutil_version=0.1.1
+glove_netutil_version=0.1.2
 # About This Computer (glove-about; its own repository: github.com/fabioaacarneiro/glove-about,
 # a Glove Code project with Glove Forms screens; it was crates/about here): the same.
-glove_about_version=0.1.0
+glove_about_version=0.1.1
 # The driver of the Goodix 27c6:55b4 fingerprint readers (its own repository, a fork:
 # github.com/fabioaacarneiro/libfprint-goodix55b4-milan): the .deb of its release goes into the
 # apt repository and, as a file, into the ISO. It takes the place of libfprint-2-2, so only the
