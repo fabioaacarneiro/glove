@@ -1333,14 +1333,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glove-about"
-version = "0.15.280"
-dependencies = [
- "glove-config",
- "glove-ui",
-]
-
-[[package]]
 name = "glove-appcenter"
 version = "0.15.280"
 dependencies = [
@@ -1352,7 +1344,6 @@ dependencies = [
 name = "glove-apps"
 version = "0.15.280"
 dependencies = [
- "glove-about",
  "glove-appcenter",
  "glove-apptheme",
  "glove-archive",

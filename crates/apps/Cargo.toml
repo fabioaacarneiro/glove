@@ -13,7 +13,6 @@ build = "build.rs"
 # no disco.
 
 [dependencies]
-glove-about = { path = "../about" }
 glove-apptheme = { path = "../apptheme" }
 glove-calendar = { path = "../calendar" }
 glove-help = { path = "../help" }

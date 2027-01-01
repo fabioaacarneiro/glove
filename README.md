@@ -523,7 +523,7 @@ crates/disks       Discos (`glove-disks`)            crates/find       Busca (`g
 crates/shot        Captura (`glove-shot`)            crates/archive    Utilitário de Arquivo (`glove-archive`)
 crates/clock      Relógio (`glove-clock`)
 crates/chess       Xadrez (`glove-chess`)            crates/help      Ajuda (`glove-help`)
-crates/about       Sobre o Glove (`glove-about`)       crates/keychain     Acesso às Chaves (`glove-keychain`)
+crates/keychain     Acesso às Chaves (`glove-keychain`)
 crates/backup      Cópias de Segurança (`glove-backup`)
 crates/appcenter     Central de Apps (`glove-appcenter`)  crates/photos       Fotos (`glove-photos`)
 crates/voicerec    Gravador (`glove-voicerec`)        crates/messages   Mensagens (`glove-messages`)
@@ -531,6 +531,8 @@ crates/voicerec    Gravador (`glove-voicerec`)        crates/messages   Mensagen
                    com telas do Glove Forms; o pacote dela vai para o apt e para a ISO (glove_calc_version)
 (fora daqui)        Utilitário de Rede (`glove-netutil`): github.com/fabioaacarneiro/glove-netutil, o mesmo
                    (glove_netutil_version)
+(fora daqui)        Sobre Este Computador (`glove-about`): github.com/fabioaacarneiro/glove-about, o mesmo
+                   (glove_about_version)
 data/              sessão, greetd, Plymouth, GRUB, papéis de parede, a identidade do Glove OS e a ISO
 ci/iso.sh          monta a ISO na integração contínua (.github/workflows/iso.yml)
 ```
