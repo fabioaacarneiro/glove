@@ -55,6 +55,10 @@ dpkg-deb -I "pacotes/glove-about_${av}_amd64.deb" >/dev/null
 cv=$(sed -n 's/^glove_chars_version=//p' glove-setup-tool.sh | head -1)
 curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-chars/releases/download/v$cv/glove-chars_${cv}_amd64.deb" -o "pacotes/glove-chars_${cv}_amd64.deb"
 dpkg-deb -I "pacotes/glove-chars_${cv}_amd64.deb" >/dev/null
+# O Relógio (repositório próprio): o mesmo.
+kv=$(sed -n 's/^glove_clock_version=//p' glove-setup-tool.sh | head -1)
+curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-clock/releases/download/v$kv/glove-clock_${kv}_amd64.deb" -o "pacotes/glove-clock_${kv}_amd64.deb"
+dpkg-deb -I "pacotes/glove-clock_${kv}_amd64.deb" >/dev/null
 # O driver dos leitores de digital Goodix (um fork, repositório próprio): fica no repositório
 # apt, e só o instala quem tem um desses leitores.
 ./glove-setup-tool.sh goodix-driver
