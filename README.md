@@ -536,6 +536,8 @@ crates/voicerec    Gravador (`glove-voicerec`)        crates/messages   Mensagen
                    (glove_chars_version)
 (fora daqui)        Relógio (`glove-clock`): github.com/fabioaacarneiro/glove-clock, o mesmo
                    (glove_clock_version)
+(fora daqui)        O tradutor offline (`glove-translate`, Bergamot): github.com/fabioaacarneiro/
+                   glove-translate; o Glove Code traduz a documentação com ele (glove_translate_version)
 data/              sessão, greetd, Plymouth, GRUB, papéis de parede, a identidade do Glove OS e a ISO
 ci/iso.sh          monta a ISO na integração contínua (.github/workflows/iso.yml)
 ```

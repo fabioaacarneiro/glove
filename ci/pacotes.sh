@@ -59,6 +59,10 @@ dpkg-deb -I "pacotes/glove-chars_${cv}_amd64.deb" >/dev/null
 kv=$(sed -n 's/^glove_clock_version=//p' glove-setup-tool.sh | head -1)
 curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-clock/releases/download/v$kv/glove-clock_${kv}_amd64.deb" -o "pacotes/glove-clock_${kv}_amd64.deb"
 dpkg-deb -I "pacotes/glove-clock_${kv}_amd64.deb" >/dev/null
+# O tradutor offline do Glove Code (repositório próprio): o mesmo.
+tv=$(sed -n 's/^glove_translate_version=//p' glove-setup-tool.sh | head -1)
+curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-translate/releases/download/v$tv/glove-translate_${tv}_amd64.deb" -o "pacotes/glove-translate_${tv}_amd64.deb"
+dpkg-deb -I "pacotes/glove-translate_${tv}_amd64.deb" >/dev/null
 # O driver dos leitores de digital Goodix (um fork, repositório próprio): fica no repositório
 # apt, e só o instala quem tem um desses leitores.
 ./glove-setup-tool.sh goodix-driver
