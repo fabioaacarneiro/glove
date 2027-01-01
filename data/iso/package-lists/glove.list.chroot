@@ -63,6 +63,12 @@ wpasupplicant
 iw
 rfkill
 
+# Bluetooth: o serviço (o bluetoothctl das Preferências e da Central de Controle), a
+# transferência de arquivos e os fones e caixas de som no PipeWire.
+bluez
+bluez-obexd
+libspa-0.2-bluetooth
+
 # Firmware só de computadores de uso diário (desktops e notebooks): vídeo, Wi-Fi,
 # Bluetooth e som. Os de servidor (placas de rede de datacenter: Netronome, Cavium,
 # QLogic, Myricom, Broadcom NetXtreme…) ficam de fora, uns 160 MB a menos; quem

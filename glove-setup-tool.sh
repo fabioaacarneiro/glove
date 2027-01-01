@@ -21,7 +21,7 @@ out_dir="$root_dir/pacotes"
 jangada_version=2.3.5
 # Glove Code (the editor, its own repository: github.com/fabioaacarneiro/glove-code): the .deb of
 # its release goes into the apt repository beside Glove, which depends on it.
-glove_code_version=1.5.27
+glove_code_version=1.5.29
 # Glove Forms (the designer of the screens, gforms; its own repository:
 # github.com/fabioaacarneiro/glove-forms): the same, its .deb beside Glove, which depends on it.
 glove_forms_version=0.3.19
@@ -44,6 +44,9 @@ glove_chars_version=0.1.0
 # Clock (glove-clock; its own repository: github.com/fabioaacarneiro/glove-clock, a Glove Code
 # project with Glove Forms screens; it was crates/clock here): the same.
 glove_clock_version=0.1.0
+# The offline translator (glove-translate; its own repository: github.com/fabioaacarneiro/glove-
+# translate; Bergamot): Glove Code translates the documentation of the language servers with it.
+glove_translate_version=0.1.0
 # The driver of the Goodix 27c6:55b4 fingerprint readers (its own repository, a fork:
 # github.com/fabioaacarneiro/libfprint-goodix55b4-milan): the .deb of its release goes into the
 # apt repository and, as a file, into the ISO. It takes the place of libfprint-2-2, so only the
@@ -573,6 +576,17 @@ install_glove() {
             echo "$(t "Aviso: não deu para baixar o Relógio." "Warning: could not download Clock.")" >&2
         fi
     fi
+    # O tradutor offline do Glove Code (repositório próprio): o mesmo, no Debian.
+    if [ -z "$sysroot" ] && ! dpkg -s glove-translate >/dev/null 2>&1 && [ "$(distro)" = debian ]; then
+        f="$out_dir/glove-translate_${glove_translate_version}_amd64.deb"
+        mkdir -p "$out_dir"
+        if curl -fsSL --max-time 300 "https://github.com/fabioaacarneiro/glove-translate/releases/download/v$glove_translate_version/glove-translate_${glove_translate_version}_amd64.deb" -o "$f.parte" && mv "$f.parte" "$f"; then
+            root apt-get install -y "$f" || echo "$(t "Aviso: o tradutor não foi instalado." "Warning: the translator was not installed.")" >&2
+        else
+            rm -f "$f.parte"
+            echo "$(t "Aviso: não deu para baixar o tradutor." "Warning: could not download the translator.")" >&2
+        fi
+    fi
     # O navegador do Glove (Jangada): o pacote da versão fixada, pelo gerenciador de pacotes.
     if [ -z "$sysroot" ]; then
         if has jangada; then
@@ -941,10 +955,12 @@ FIM
         # browser, alongside) are Depends (not Recommends) so that updates install them.
         # qt-style-kvantum: the Qt apps drawn with the theme of the visual (Fase 29).
         # zsh: the default shell of new accounts (as on the Mac), with /etc/skel/.zshrc.
+        # bluez and libspa-0.2-bluetooth: the Bluetooth of the Preferences and of the Control
+        # Center, and the headphones in the sound (on updates too, not only in the ISO).
         # Carlito, Caladea and Liberation measure like Calibri, Cambria, Times New Roman,
         # Arial and Courier New: Word documents keep their lines and pages in the Editor.
-        echo "Depends: glove (>= $version), base-files, glove-mide-icons, firefox-esr | firefox, jangada, qt-style-kvantum, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-liberation2, zsh"
-        echo "Recommends: plymouth, plymouth-label"
+        echo "Depends: glove (>= $version), base-files, glove-mide-icons, firefox-esr | firefox, jangada, qt-style-kvantum, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-liberation2, zsh, bluez, libspa-0.2-bluetooth"
+        echo "Recommends: plymouth, plymouth-label, bluez-obexd"
         # The gel wallpapers (glove-papeis, 0.12.58 and 0.12.59) were withdrawn: this
         # removes them on the next update.
         echo "Conflicts: glove-papeis"
@@ -1416,7 +1432,7 @@ build_iso() {
         printf '#!/bin/sh\n# The Glove repository was offline when this ISO was built.\nrm -f /etc/apt/sources.list.d/glove-os.sources\n' > config/hooks/normal/0050-sem-repositorio.hook.chroot
         chmod +x config/hooks/normal/0050-sem-repositorio.hook.chroot
     fi
-    rm -f config/packages.chroot/glove_*.deb config/packages.chroot/glove-os_*.deb config/packages.chroot/glove-mide-icons_*.deb config/packages.chroot/jangada_*.deb config/packages.chroot/glove-web_*.deb config/packages.chroot/glove-code_*.deb config/packages.chroot/glove-forms_*.deb config/packages.chroot/glove-nearby_*.deb config/packages.chroot/glove-calc_*.deb config/packages.chroot/glove-netutil_*.deb config/packages.chroot/glove-about_*.deb config/packages.chroot/glove-chars_*.deb config/packages.chroot/glove-clock_*.deb
+    rm -f config/packages.chroot/glove_*.deb config/packages.chroot/glove-os_*.deb config/packages.chroot/glove-mide-icons_*.deb config/packages.chroot/jangada_*.deb config/packages.chroot/glove-web_*.deb config/packages.chroot/glove-code_*.deb config/packages.chroot/glove-forms_*.deb config/packages.chroot/glove-nearby_*.deb config/packages.chroot/glove-calc_*.deb config/packages.chroot/glove-netutil_*.deb config/packages.chroot/glove-about_*.deb config/packages.chroot/glove-chars_*.deb config/packages.chroot/glove-clock_*.deb config/packages.chroot/glove-translate_*.deb
     cp "$out_dir/glove_${version}_amd64.deb" "$out_dir/glove-os_${version}_all.deb" "$out_dir/glove-mide-icons_${mide_icons_version}_all.deb" config/packages.chroot/
     # The browser (glove-os depends on it): the Jangada package of the pinned version.
     (cd "$root_dir" && package_jangada)
@@ -1469,6 +1485,12 @@ build_iso() {
         curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-clock/releases/download/v$glove_clock_version/glove-clock_${glove_clock_version}_amd64.deb" -o "$gk.parte" && mv "$gk.parte" "$gk" || die "$(t "não deu para baixar o Relógio" "could not download Clock")"
     fi
     cp "$gk" config/packages.chroot/
+    # The offline translator (Glove Code recommends it): the same.
+    gt="$out_dir/glove-translate_${glove_translate_version}_amd64.deb"
+    if [ ! -f "$gt" ]; then
+        curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-translate/releases/download/v$glove_translate_version/glove-translate_${glove_translate_version}_amd64.deb" -o "$gt.parte" && mv "$gt.parte" "$gt" || die "$(t "não deu para baixar o tradutor" "could not download the translator")"
+    fi
+    cp "$gt" config/packages.chroot/
     # The driver of the Goodix fingerprint readers goes as a file (in packages.chroot it would be
     # installed): the installer puts it in the computers that have one, also without Internet.
     gd="$out_dir/$(goodix_driver_deb)"
