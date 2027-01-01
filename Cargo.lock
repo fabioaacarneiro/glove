@@ -1351,7 +1351,6 @@ dependencies = [
  "glove-backup",
  "glove-browser",
  "glove-calendar",
- "glove-chars",
  "glove-chess",
  "glove-clock",
  "glove-console",
@@ -1444,15 +1443,6 @@ dependencies = [
 
 [[package]]
 name = "glove-calendar"
-version = "0.15.280"
-dependencies = [
- "glove-config",
- "glove-ui",
- "libc",
-]
-
-[[package]]
-name = "glove-chars"
 version = "0.15.280"
 dependencies = [
  "glove-config",
