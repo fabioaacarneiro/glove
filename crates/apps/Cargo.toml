@@ -18,7 +18,6 @@ glove-calendar = { path = "../calendar" }
 glove-help = { path = "../help" }
 glove-archive = { path = "../archive" }
 glove-welcome = { path = "../welcome" }
-glove-chars = { path = "../chars" }
 glove-keychain = { path = "../keychain" }
 glove-chess = { path = "../chess" }
 glove-clock = { path = "../clock" }

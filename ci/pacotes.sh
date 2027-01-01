@@ -51,6 +51,10 @@ dpkg-deb -I "pacotes/glove-netutil_${uv}_amd64.deb" >/dev/null
 av=$(sed -n 's/^glove_about_version=//p' glove-setup-tool.sh | head -1)
 curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-about/releases/download/v$av/glove-about_${av}_amd64.deb" -o "pacotes/glove-about_${av}_amd64.deb"
 dpkg-deb -I "pacotes/glove-about_${av}_amd64.deb" >/dev/null
+# O Caracteres (repositório próprio): o mesmo.
+cv=$(sed -n 's/^glove_chars_version=//p' glove-setup-tool.sh | head -1)
+curl -fsSL --retry 3 --max-time 300 "https://github.com/fabioaacarneiro/glove-chars/releases/download/v$cv/glove-chars_${cv}_amd64.deb" -o "pacotes/glove-chars_${cv}_amd64.deb"
+dpkg-deb -I "pacotes/glove-chars_${cv}_amd64.deb" >/dev/null
 # O driver dos leitores de digital Goodix (um fork, repositório próprio): fica no repositório
 # apt, e só o instala quem tem um desses leitores.
 ./glove-setup-tool.sh goodix-driver
