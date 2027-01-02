@@ -1230,11 +1230,18 @@ impl Glove {
             }
         }
         let covered = self.fullscreen_cover();
+        let mut bar_blur = None;
+        let mut dock_blur = None;
         if let Some(b) = c.menubar.as_ref().filter(|_| !covered) {
             // Em tela cheia, a barra desce do alto (e sobe ao sair).
             let y = if c.fs { -(((1.0 - c.peek) * glove_paint::theme::MENUBAR_H as f32).round() as i32) } else { 0 };
             let principal = self.primary().and_then(|o| self.space.output_geometry(o));
             out.extend(mem_alpha(renderer, (0, y).into(), b, sc, self.bar_alpha(principal)));
+            // Moderno: o que está atrás da barra aparece desfocado (feito no fim, com a cena inteira).
+            if glove_paint::theme::modern() {
+                let w = self.output_size().0 as f64;
+                bar_blur = Some((out.len(), Rectangle::<f64, Logical>::new((0.0, y as f64).into(), (w, glove_paint::theme::MENUBAR_H as f64).into()), self.bar_alpha(principal)));
+            }
         }
         // Menus e dicas de apps X11: por cima das janelas, na posição que o app escolheu.
         for w in self.x11_overlays.iter().rev() {
@@ -1249,6 +1256,9 @@ impl Glove {
         }
         if !covered && self.grade.alpha <= 0.0 {
             self.dock_elements(renderer, sc, &mut out);
+            if glove_paint::theme::modern() {
+                dock_blur = self.dock_glass_rect().map(|(r, raio, alpha)| (out.len(), r, raio, alpha));
+            }
         }
 
         let mut blur_jobs: Vec<crate::fundo::Job> = Vec::new();
@@ -1317,7 +1327,45 @@ impl Glove {
             out.extend(mem(renderer, (0, 0).into(), b, sc));
         }
         self.blur_behind(renderer, sc, &mut out, blur_jobs, (0, 0));
+        // The Dock's and the bar's, after the windows' (they are in front of them): the
+        // Dock's first (it is further down the list, the bar's place does not move).
+        {
+            let mut caches = self.blur_caches.borrow_mut();
+            if let Some((at, r, raio, alpha)) = dock_blur {
+                if let Some((el, _)) = crate::fundo::blurred_chrome(renderer, &mut caches, sc, &out[at.min(out.len())..], (1, (0, 0)), r, alpha) {
+                    let win = r.to_physical(sc).to_i32_round::<i32>();
+                    let el = match self.rounder(renderer, true) {
+                        Some(p) => match crate::cantos::Rounded::wrap(el, &p, win, sc, crate::cantos::Cantos::Todos, raio as f64) {
+                            Ok(r) => GloveElement::RoundedTexture(r),
+                            Err(e) => GloveElement::Texture(e),
+                        },
+                        None => GloveElement::Texture(el),
+                    };
+                    out.insert(at.min(out.len()), el);
+                }
+            }
+            if let Some((at, r, alpha)) = bar_blur {
+                if let Some((el, _)) = crate::fundo::blurred_chrome(renderer, &mut caches, sc, &out[at.min(out.len())..], (0, (0, 0)), r, alpha) {
+                    out.insert(at.min(out.len()), GloveElement::Texture(el));
+                }
+            }
+        }
         out
+    }
+
+    /// The glass of the Dock on the screen (Moderno), its corners and how much of it shows.
+    fn dock_glass_rect(&self) -> Option<(Rectangle<f64, Logical>, f32, Option<f32>)> {
+        let principal = self.primary().and_then(|o| self.space.output_geometry(o));
+        if !self.dock_shown_on(principal) {
+            return None;
+        }
+        let alpha = self.dock_alpha(principal);
+        let (o, g) = match self.chrome.dock_stills.iter().find(|s| Some(s.area) == principal) {
+            Some(s) => (self.chrome.dock_pos_layout(&s.layout, self.chrome.out_size), &s.gpu),
+            None => (self.chrome.dock_pos(), &self.chrome.dock_gpu),
+        };
+        let (x, y, w, h, raio) = g.scene.as_ref()?.glass;
+        Some((Rectangle::new((o.x as f64 + x as f64, o.y as f64 + y as f64).into(), (w as f64, h as f64).into()), raio, alpha))
     }
 
     /// The blurred backgrounds of `jobs` put into `out`, each right behind its window (the

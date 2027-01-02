@@ -173,6 +173,20 @@ impl Glove {
         if moved {
             if let Some(j) = under.filter(|j| *j != cur && *j < self.config.dock_apps.len() && cur < self.config.dock_apps.len()) {
                 if matches!(self.chrome.dock_actions.get(j), Some(DockAction::App(_))) {
+                    // Os que estavam entre as duas vagas andam uma para o lado, deslizando
+                    // da vaga antiga (no desenho de agora) para a nova.
+                    let (lo, hi, step) = if j > cur { (cur + 1, j, -1i32) } else { (j, cur - 1, 1) };
+                    let now = std::time::Instant::now();
+                    for k in lo..=hi {
+                        let to = (k as i32 + step) as usize;
+                        if let (Some(a), Some(b), Some(app)) = (self.dock_slot_at(k), self.dock_slot_at(to), self.config.dock_apps.get(k)) {
+                            let key = crate::shell::dock_key(app);
+                            // Um que já deslizava: de onde está agora.
+                            let left = self.dock_slide(k, &key);
+                            self.dock_slides.retain(|s| s.0 != key);
+                            self.dock_slides.push((key, a - b + left, now));
+                        }
+                    }
                     let app = self.config.dock_apps.remove(cur);
                     self.config.dock_apps.insert(j, app);
                     cur = j;

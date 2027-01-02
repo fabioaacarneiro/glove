@@ -135,7 +135,8 @@ pub struct Cache {
 }
 
 #[derive(Default)]
-pub struct Caches(pub HashMap<(ObjectId, (i32, i32)), Cache>);
+/// The windows' (by surface and monitor) and the Glove's own pieces' (by a number of its own).
+pub struct Caches(pub HashMap<(ObjectId, (i32, i32)), Cache>, pub HashMap<(u8, (i32, i32)), Cache>);
 
 /// Uma janela que quer o fundo desfocado neste quadro: onde ele entra na lista (logo atrás
 /// dela) e onde começa o que está atrás dela.
@@ -156,23 +157,52 @@ pub fn blurred_behind<E: smithay::backend::renderer::element::RenderElement<Gles
     let surface = job.window.wl_surface()?.into_owned();
     let r = region(&surface)?;
     let lr = Rectangle::<f64, Logical>::new((job.origin.x as f64 + r.loc.x as f64, job.origin.y as f64 + r.loc.y as f64).into(), (r.size.w as f64, r.size.h as f64).into());
+    let key = (surface.id(), job.monitor);
+    let fresh = caches.0.get(&key).is_none_or(|c| c.px != half(lr, sc));
+    if fresh {
+        caches.0.insert(key.clone(), new_cache(renderer, lr, sc, r)?);
+    }
+    let c = caches.0.get_mut(&key)?;
+    c.region = r;
+    blur_into(renderer, c, sc, &out[job.below_from.min(out.len())..], lr, None)
+}
+
+/// A piece of the Glove itself (the menu bar, the glass of the Dock) with what is behind it
+/// blurred: `rect` on the monitor, `below` what is drawn behind it. `alpha`: how much of it
+/// shows (the Dock fading out).
+pub fn blurred_chrome<E: smithay::backend::renderer::element::RenderElement<GlesRenderer>>(renderer: &mut GlesRenderer, caches: &mut Caches, sc: f64, below: &[E], key: (u8, (i32, i32)), rect: Rectangle<f64, Logical>, alpha: Option<f32>) -> Option<(TextureRenderElement<GlesTexture>, Rectangle<i32, Physical>)> {
+    let fresh = caches.1.get(&key).is_none_or(|c| c.px != half(rect, sc));
+    if fresh {
+        let r = Rectangle::<i32, Logical>::from_size((rect.size.w.round() as i32, rect.size.h.round() as i32).into());
+        caches.1.insert(key, new_cache(renderer, rect, sc, r)?);
+    }
+    let c = caches.1.get_mut(&key)?;
+    blur_into(renderer, c, sc, below, rect, alpha)
+}
+
+/// What is behind is drawn at half the size (a quarter of the pixels): the blur hides it.
+fn half(lr: Rectangle<f64, Logical>, sc: f64) -> (i32, i32) {
+    let at = lr.to_physical(sc).to_i32_round::<i32>();
+    (((at.size.w + 1) / 2).max(1), ((at.size.h + 1) / 2).max(1))
+}
+
+fn new_cache(renderer: &mut GlesRenderer, lr: Rectangle<f64, Logical>, sc: f64, region: Rectangle<i32, Logical>) -> Option<Cache> {
+    let px = half(lr, sc);
+    let back: GlesTexture = renderer.create_buffer(smithay::backend::allocator::Fourcc::Abgr8888, Size::<i32, BufferCoords>::from(px)).ok()?;
+    Some(Cache { back, px, damage: OutputDamageTracker::new(px, sc, Transform::Normal), blurred: None, passes: Vec::new(), at: lr.to_physical(sc).to_i32_round::<i32>(), region, seen: true })
+}
+
+/// `below` drawn into the cache's texture (only what changed) and blurred again when it
+/// changed or moved; the element of the blurred picture over `lr`.
+fn blur_into<E: smithay::backend::renderer::element::RenderElement<GlesRenderer>>(renderer: &mut GlesRenderer, c: &mut Cache, sc: f64, below: &[E], lr: Rectangle<f64, Logical>, alpha: Option<f32>) -> Option<(TextureRenderElement<GlesTexture>, Rectangle<i32, Physical>)> {
     let at = lr.to_physical(sc).to_i32_round::<i32>();
     if at.size.w < 2 || at.size.h < 2 {
         return None;
     }
-    // What is behind is drawn at half the size (a quarter of the pixels): the blur hides it.
-    let px = (((at.size.w + 1) / 2).max(1), ((at.size.h + 1) / 2).max(1));
-    let key = (surface.id(), job.monitor);
-    let fresh = caches.0.get(&key).is_none_or(|c| c.px != px);
-    if fresh {
-        let back: GlesTexture = renderer.create_buffer(smithay::backend::allocator::Fourcc::Abgr8888, Size::<i32, BufferCoords>::from(px)).ok()?;
-        caches.0.insert(key.clone(), Cache { back, px, damage: OutputDamageTracker::new(px, sc, Transform::Normal), blurred: None, passes: Vec::new(), at, region: r, seen: true });
-    }
-    let c = caches.0.get_mut(&key)?;
+    let px = c.px;
     c.seen = true;
-    c.region = r;
     // O que está atrás, levado para o canto da textura.
-    let below: Vec<RescaleRenderElement<RelocateRenderElement<&E>>> = out[job.below_from.min(out.len())..]
+    let below: Vec<RescaleRenderElement<RelocateRenderElement<&E>>> = below
         .iter()
         .map(|e| RescaleRenderElement::from_element(RelocateRenderElement::from_element(e, Point::<i32, Physical>::from((-at.loc.x, -at.loc.y)), Relocate::Relative), Point::<i32, Physical>::from((0, 0)), 0.5))
         .collect();
@@ -194,7 +224,8 @@ pub fn blurred_behind<E: smithay::backend::renderer::element::RenderElement<Gles
     // All of the small blurred picture, stretched over the region (smoothed by the GPU).
     let ts = smithay::backend::renderer::Texture::size(&tex);
     let src = Rectangle::<f64, Logical>::from_size((ts.w as f64, ts.h as f64).into());
-    let el = TextureRenderElement::from_static_texture(id, renderer.context_id(), lr.loc.to_physical(sc), tex, 1, Transform::Normal, None, Some(src), Some(Size::<i32, Logical>::from((r.size.w, r.size.h))), None, Kind::Unspecified);
+    let size = Size::<i32, Logical>::from((lr.size.w.round() as i32, lr.size.h.round() as i32));
+    let el = TextureRenderElement::from_static_texture(id, renderer.context_id(), lr.loc.to_physical(sc), tex, 1, Transform::Normal, alpha, Some(src), Some(size), None, Kind::Unspecified);
     Some((el, at))
 }
 
@@ -219,4 +250,5 @@ pub fn kept(caches: &mut Caches, surface: &smithay::reexports::wayland_server::p
 /// desfoque ou que saíram dele).
 pub fn sweep(caches: &mut Caches, monitor: (i32, i32)) {
     caches.0.retain(|k, c| k.1 != monitor || std::mem::replace(&mut c.seen, false));
+    caches.1.retain(|k, c| k.1 != monitor || std::mem::replace(&mut c.seen, false));
 }

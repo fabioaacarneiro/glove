@@ -1918,10 +1918,18 @@ impl Glove {
                 let h = if let Hit::ForceQuit(h) = hit { Some(h) } else { None };
                 self.force_quit_release(h);
             }
-            let dragged = self.dock_drag.take().is_some_and(|d| d.2);
-            if dragged {
+            let drag = self.dock_drag;
+            let dragged = drag.is_some_and(|d| d.2);
+            if let Some((cur, _, true)) = drag {
+                // Solto: o ícone vai deslizando de onde o mouse o deixou para a vaga dele.
+                let off = self.dock_drag_offset(cur).unwrap_or(0.0);
+                if let Some(key) = self.config.dock_apps.get(cur).map(crate::shell::dock_key) {
+                    self.dock_slides.retain(|s| s.0 != key);
+                    self.dock_slides.push((key, off, std::time::Instant::now()));
+                }
                 let _ = self.config.save();
             }
+            self.dock_drag = None;
             if let Some(p) = self.chrome.dock_pressed.take() {
                 if let Hit::Dock(Some(i)) = hit {
                     if i == p && !dragged {
