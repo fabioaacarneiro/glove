@@ -286,6 +286,9 @@ pub struct Glove {
     pub min_commit_pending: bool,
     /// Quando o clique no Dock começou (para o clique segurado abrir o menu).
     pub dock_press_at: Option<std::time::Instant>,
+    /// Arrastando um ícone fixo do Dock: (onde ele está agora, onde o mouse apertou ao longo
+    /// do Dock, se já saiu do lugar).
+    pub dock_drag: Option<(usize, f32, bool)>,
     /// Modo quiosque da tela de login (glove --greeter).
     pub greeter: bool,
     /// Processo do app de login: quando ele termina, o Glove termina.
@@ -527,6 +530,7 @@ impl Glove {
             min_frame_timer: false,
             min_commit_pending: false,
             dock_press_at: None,
+            dock_drag: None,
             greeter: false,
             greeter_child: None,
             greeter_area: None,

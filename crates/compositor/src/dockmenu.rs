@@ -157,6 +157,33 @@ impl Glove {
         }
     }
 
+    /// O mouse andou com um ícone fixo apertado: depois de uns pontos ele sai do lugar (e
+    /// o menu do clique segurado não abre); sobre outro ícone fixo, troca de posição.
+    pub fn drag_dock_icon(&mut self, along: f32, under: Option<usize>) {
+        let Some((cur, start, mut moved)) = self.dock_drag else { return };
+        if self.chrome.dock_pressed.is_none() {
+            self.dock_drag = None;
+            return;
+        }
+        if !moved && (along - start).abs() > 8.0 {
+            moved = true;
+            self.dock_press_at = None;
+        }
+        let mut cur = cur;
+        if moved {
+            if let Some(j) = under.filter(|j| *j != cur && *j < self.config.dock_apps.len() && cur < self.config.dock_apps.len()) {
+                if matches!(self.chrome.dock_actions.get(j), Some(DockAction::App(_))) {
+                    let app = self.config.dock_apps.remove(cur);
+                    self.config.dock_apps.insert(j, app);
+                    cur = j;
+                    self.chrome.dock_pressed = Some(j);
+                    self.prepare_dock();
+                }
+            }
+        }
+        self.dock_drag = Some((cur, start, moved));
+    }
+
     pub fn dock_menu_open(&self) -> bool {
         self.chrome.menu.as_ref().is_some_and(|m| matches!(m.target, BarTarget::Dock(_)))
     }

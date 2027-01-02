@@ -1264,6 +1264,7 @@ impl Glove {
                     .and_then(|l| chrome::dock_item_at(l, (cpos.x - d.x as f64) as f32, (cpos.y - d.y as f64) as f32))
                     .or(*i);
                 self.chrome.dock_hover = idx;
+                self.drag_dock_icon(along, idx);
                 self.dirty = true;
             }
             _ => {
@@ -1811,6 +1812,8 @@ impl Glove {
                     }
                     Hit::Dock(i) => {
                         self.chrome.dock_pressed = i;
+                        // Um ícone fixo pode ser arrastado para outro lugar do Dock.
+                        self.dock_drag = i.filter(|k| matches!(self.chrome.dock_actions.get(*k), Some(crate::shell::DockAction::App(_)))).map(|k| (k, self.chrome.dock_last_x, false));
                         // Clique segurado: abre o menu do ícone (e soltar não abre o app).
                         if let Some(i) = i {
                             let at = std::time::Instant::now();
@@ -1915,9 +1918,13 @@ impl Glove {
                 let h = if let Hit::ForceQuit(h) = hit { Some(h) } else { None };
                 self.force_quit_release(h);
             }
+            let dragged = self.dock_drag.take().is_some_and(|d| d.2);
+            if dragged {
+                let _ = self.config.save();
+            }
             if let Some(p) = self.chrome.dock_pressed.take() {
                 if let Hit::Dock(Some(i)) = hit {
-                    if i == p {
+                    if i == p && !dragged {
                         if let Some(a) = self.chrome.dock_actions.get(i).cloned() {
                             self.run_dock_action(a);
                         }
