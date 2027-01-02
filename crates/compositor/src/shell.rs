@@ -2727,6 +2727,7 @@ impl Glove {
                 running: !app.app_id.is_empty() && running.contains(&app.app_id.to_lowercase()),
                 separator_before: false,
                 bounce: self.dock_bounce(&app.app_id, self.config.dock.size.clamp(24, 128) as f32),
+                slide: self.dock_slide(i, &dock_key(app)),
                 thumbnail: false,
             });
             actions.push(DockAction::App(i));
@@ -2740,7 +2741,7 @@ impl Glove {
             let icon = Icon::from_name(&self.window_icon_name(&w));
             // A new window asked with Ctrl+click bounces here too.
             let bounce = self.dock_bounce(&app_id, self.config.dock.size.clamp(24, 128) as f32);
-            items.push(DockItem { icon, letter: name.chars().next(), label: name, running: true, separator_before: false, bounce, thumbnail: false });
+            items.push(DockItem { icon, letter: name.chars().next(), label: name, running: true, separator_before: false, bounce, slide: 0.0, thumbnail: false });
             actions.push(DockAction::Running(id));
         }
         let mut any_min = false;
@@ -2757,6 +2758,7 @@ impl Glove {
                 running: false,
                 separator_before: !any_min,
                 bounce: 0.0,
+                slide: 0.0,
                 thumbnail: true,
             });
             actions.push(DockAction::Restore(i));
@@ -2764,7 +2766,7 @@ impl Glove {
         }
         // A pilha de Downloads: do outro lado do separador, antes da Lixeira.
         if self.config.dock.downloads_stack {
-            items.push(DockItem { icon: Icon::SpecialFolder(glove_paint::icons::FolderKind::Downloads), label: tr!("Downloads").into(), letter: None, running: false, separator_before: !any_min, bounce: 0.0, thumbnail: false });
+            items.push(DockItem { icon: Icon::SpecialFolder(glove_paint::icons::FolderKind::Downloads), label: tr!("Downloads").into(), letter: None, running: false, separator_before: !any_min, bounce: 0.0, slide: 0.0, thumbnail: false });
             actions.push(DockAction::Stack);
             any_min = true;
         }
@@ -2772,7 +2774,7 @@ impl Glove {
         let trash_icon = if self.chrome.trash_full.0 > 0 { Icon::TrashFull(self.chrome.trash_full.0) } else { Icon::Trash };
         // Arrastando só discos da mesa: o Lixo vira Ejetar (como no Tiger).
         let (trash_icon, trash_label) = if self.desk_dragging_disks() { (Icon::Eject, tr!("Ejetar")) } else { (trash_icon, tr!("Lixeira")) };
-        items.push(DockItem { icon: trash_icon, label: trash_label.into(), letter: None, running: false, separator_before: !any_min, bounce: 0.0, thumbnail: false });
+        items.push(DockItem { icon: trash_icon, label: trash_label.into(), letter: None, running: false, separator_before: !any_min, bounce: 0.0, slide: 0.0, thumbnail: false });
         actions.push(DockAction::Trash);
         (items, actions)
     }
@@ -2781,6 +2783,10 @@ impl Glove {
         // Lixeira cheia ou vazia: confere no máximo uma vez por segundo.
         if self.chrome.trash_full.1.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1)) {
             self.chrome.trash_full = (trash_count(), Some(std::time::Instant::now()));
+        }
+        self.dock_slides.retain(|s| s.2.elapsed().as_secs_f32() < DOCK_SLIDE_SECS);
+        if !self.dock_slides.is_empty() || self.dock_drag.is_some_and(|d| d.2) {
+            self.dirty = true;
         }
         let live = self.live_dock_area();
         let (items, actions) = self.dock_model(live);
@@ -3237,6 +3243,14 @@ pub(crate) fn user_full_name() -> String {
 // Ícone que pula no Dock enquanto o app abre
 // ---------------------------------------------------------------------------
 
+/// Quanto dura o deslizar de um ícone para a vaga nova.
+pub const DOCK_SLIDE_SECS: f32 = 0.2;
+
+/// O nome de um app fixo para as animações do Dock (os índices mudam ao trocar).
+pub fn dock_key(app: &glove_config::DockApp) -> String {
+    if app.app_id.is_empty() { format!("{}\u{1}{}", app.name, app.command) } else { app.app_id.clone() }
+}
+
 /// Um pulo (subida e descida).
 const HOP: f32 = 0.55;
 /// Para de pular se a janela não aparecer nesse tempo.
@@ -3277,6 +3291,38 @@ impl Glove {
     }
 
     /// Altura do pulo do ícone agora (parábola: sobe rápido, freia no alto, cai).
+    /// O deslocamento do ícone fixo `i` ao longo do Dock: o arrastado segue o mouse; o que
+    /// trocou de vaga vem deslizando da antiga.
+    pub fn dock_slide(&self, i: usize, key: &str) -> f32 {
+        if let Some((cur, _, true)) = self.dock_drag {
+            if cur == i {
+                return self.dock_drag_offset(i).unwrap_or(0.0);
+            }
+        }
+        match self.dock_slides.iter().find(|s| s.0 == key) {
+            Some((_, from, start)) => {
+                let t = (start.elapsed().as_secs_f32() / DOCK_SLIDE_SECS).min(1.0);
+                from * (1.0 - t * t * (3.0 - 2.0 * t))
+            }
+            None => 0.0,
+        }
+    }
+
+    /// Onde o mouse está em relação ao meio da vaga `i` (ao longo do Dock).
+    pub fn dock_drag_offset(&self, i: usize) -> Option<f32> {
+        let l = self.chrome.dock_layout.as_ref()?;
+        let &(x, y, s) = l.items.get(i)?;
+        let center = if self.chrome.dock_side.vertical() { y } else { x } + s / 2.0;
+        Some(self.chrome.dock_last_x - center)
+    }
+
+    /// Onde fica, ao longo do Dock, o começo da vaga `i` (no desenho de agora).
+    pub fn dock_slot_at(&self, i: usize) -> Option<f32> {
+        let l = self.chrome.dock_layout.as_ref()?;
+        let &(x, y, _) = l.items.get(i)?;
+        Some(if self.chrome.dock_side.vertical() { y } else { x })
+    }
+
     pub fn dock_bounce(&self, app_id: &str, icon: f32) -> f32 {
         let Some((_, start, end)) = self.launching.iter().find(|l| !app_id.is_empty() && l.0.eq_ignore_ascii_case(app_id)) else { return 0.0 };
         if end.is_some_and(|e| std::time::Instant::now() >= e) {

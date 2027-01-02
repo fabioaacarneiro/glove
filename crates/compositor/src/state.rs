@@ -289,6 +289,8 @@ pub struct Glove {
     /// Arrastando um ícone fixo do Dock: (onde ele está agora, onde o mouse apertou ao longo
     /// do Dock, se já saiu do lugar).
     pub dock_drag: Option<(usize, f32, bool)>,
+    /// Ícones deslizando para a vaga nova: (o app, de quantos pontos, desde quando).
+    pub dock_slides: Vec<(String, f32, std::time::Instant)>,
     /// Modo quiosque da tela de login (glove --greeter).
     pub greeter: bool,
     /// Processo do app de login: quando ele termina, o Glove termina.
@@ -531,6 +533,7 @@ impl Glove {
             min_commit_pending: false,
             dock_press_at: None,
             dock_drag: None,
+            dock_slides: Vec::new(),
             greeter: false,
             greeter_child: None,
             greeter_area: None,
