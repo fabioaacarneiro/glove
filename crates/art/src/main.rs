@@ -457,72 +457,73 @@ fn previa(file: &Path) -> Result<usize, String> {
     Ok(entries.len())
 }
 
-/// Tema do Firefox no visual do Glove: o metal escovado (o mesmo do tema Metal) atrás
-/// das abas e da barra de ferramentas, campo de endereço branco com o foco azul e
-/// menus claros, como o Safari da era. O Glove OS o instala para todos os perfis.
+/// Tema do Firefox no visual do Glove: uma faixa só, lisa, com as abas em pílulas e o
+/// campo de endereço arredondado, como os navegadores de hoje; claro nos temas claros e
+/// escuro no Moderno Escuro. É uma extensão (não um tema fixo) que pergunta ao Glove,
+/// pelo `glove_theme` (mensagens nativas), qual o tema agora, e troca quando ele muda.
 fn firefox(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let theme = Theme::new(Variant::Metal);
-    // Largo o bastante para monitores grandes (o Firefox o encosta à direita, sem repetir).
-    let (w, h) = (3840.0, 220.0);
-    let mut c = Canvas::new(w, h, 1.0).ok_or("canvas")?;
-    c.brushed_metal(0.0, 0.0, w, h, theme.metal_top, theme.metal_bottom);
-    c.metal_sheen(0.0, 0.0, w, h, w);
-    save_compact(&c, dir, "metal.png")?;
     let manifest = format!(
         r##"{{
   "manifest_version": 2,
   "name": "Glove",
   "version": "{v}",
-  "description": "O visual do Glove OS no Firefox: metal escovado, como nos navegadores da época.",
+  "description": "O visual do Glove OS no Firefox, claro ou escuro como o tema do Glove.",
   "browser_specific_settings": {{ "gecko": {{ "id": "glove-tema@glove-os" }} }},
-  "theme": {{
-    "images": {{ "theme_frame": "metal.png" }},
-    "colors": {{
-      "frame": "#b9b9b9",
-      "frame_inactive": "#d2d2d2",
-      "tab_background_text": "#1b1b1b",
-      "tab_text": "#111111",
-      "tab_selected": "rgba(255, 255, 255, 0.45)",
-      "tab_line": "#6f6f6f",
-      "tab_loading": "#3875d7",
-      "toolbar": "rgba(255, 255, 255, 0)",
-      "toolbar_text": "#1b1b1b",
-      "icons": "#2c2c2c",
-      "icons_attention": "#3875d7",
-      "toolbar_top_separator": "rgba(0, 0, 0, 0)",
-      "toolbar_bottom_separator": "#7d7d7d",
-      "toolbar_vertical_separator": "rgba(0, 0, 0, 0.18)",
-      "toolbar_field": "#ffffff",
-      "toolbar_field_text": "#000000",
-      "toolbar_field_border": "#8c8c8c",
-      "toolbar_field_focus": "#ffffff",
-      "toolbar_field_border_focus": "#5b9ae8",
-      "toolbar_field_highlight": "#b5d5ff",
-      "toolbar_field_highlight_text": "#000000",
-      "button_background_hover": "rgba(0, 0, 0, 0.10)",
-      "button_background_active": "rgba(0, 0, 0, 0.20)",
-      "popup": "#f5f6f8",
-      "popup_text": "#141414",
-      "popup_border": "#9a9a9a",
-      "popup_highlight": "#3875d7",
-      "popup_highlight_text": "#ffffff",
-      "sidebar": "#e6ebf1",
-      "sidebar_text": "#141414",
-      "sidebar_border": "#a7a7a7",
-      "sidebar_highlight": "#3875d7",
-      "sidebar_highlight_text": "#ffffff",
-      "bookmark_text": "#1b1b1b",
-      "ntp_background": "#ececec",
-      "ntp_text": "#222222"
-    }}
-  }}
+  "permissions": ["theme", "nativeMessaging"],
+  "background": {{ "scripts": ["fundo.js"] }}
 }}
 "##,
         v = env!("CARGO_PKG_VERSION")
     );
-    std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())
+    std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("fundo.js"), FIREFOX_JS).map_err(|e| e.to_string())
 }
+
+/// As duas variantes e a troca (o ajudante manda {"dark": true|false} quando o tema muda).
+const FIREFOX_JS: &str = r##"// Glove OS: the look of the Glove in Firefox, light or dark as the Glove's theme.
+const common = { tab_line: "rgba(0,0,0,0)", toolbar_top_separator: "rgba(0,0,0,0)", toolbar_bottom_separator: "rgba(0,0,0,0)", tab_loading: "#0a84ff", icons_attention: "#0a84ff", popup_highlight: "#0a64d8", popup_highlight_text: "#ffffff", sidebar_highlight: "#0a64d8", sidebar_highlight_text: "#ffffff", toolbar_field_border: "rgba(0,0,0,0)" };
+const DARK = { colors: Object.assign({}, common, {
+  frame: "#252527", frame_inactive: "#2c2c2e",
+  tab_background_text: "#c8c8cc", tab_text: "#f2f2f4", tab_selected: "#48484b",
+  toolbar: "#252527", toolbar_text: "#f2f2f4", icons: "#d6d6da",
+  toolbar_vertical_separator: "rgba(255,255,255,0.10)",
+  toolbar_field: "#3a3a3d", toolbar_field_text: "#f2f2f4", toolbar_field_focus: "#444447", toolbar_field_border_focus: "#0a84ff",
+  toolbar_field_highlight: "#2f5d9b", toolbar_field_highlight_text: "#ffffff",
+  button_background_hover: "rgba(255,255,255,0.10)", button_background_active: "rgba(255,255,255,0.18)",
+  popup: "#38363b", popup_text: "#f2f2f4", popup_border: "#4e4c52",
+  sidebar: "#2a2a2d", sidebar_text: "#f2f2f4", sidebar_border: "#3a3a3d",
+  bookmark_text: "#e6e6ea", ntp_background: "#1e1e20", ntp_text: "#f2f2f4"
+}), properties: { color_scheme: "dark", content_color_scheme: "system" } };
+const LIGHT = { colors: Object.assign({}, common, {
+  frame: "#e9e9eb", frame_inactive: "#f1f1f3",
+  tab_background_text: "#3a3a3e", tab_text: "#111113", tab_selected: "#ffffff",
+  toolbar: "#e9e9eb", toolbar_text: "#111113", icons: "#3a3a3e",
+  toolbar_vertical_separator: "rgba(0,0,0,0.12)",
+  toolbar_field: "#d9d9dd", toolbar_field_text: "#111113", toolbar_field_focus: "#ffffff", toolbar_field_border_focus: "#0a84ff",
+  toolbar_field_highlight: "#b5d5ff", toolbar_field_highlight_text: "#000000",
+  button_background_hover: "rgba(0,0,0,0.08)", button_background_active: "rgba(0,0,0,0.16)",
+  popup: "#f6f6f8", popup_text: "#141416", popup_border: "#c9c9cd",
+  sidebar: "#efeff1", sidebar_text: "#141416", sidebar_border: "#d0d0d4",
+  bookmark_text: "#1b1b1d", ntp_background: "#f4f4f6", ntp_text: "#1b1b1d"
+}), properties: { color_scheme: "light", content_color_scheme: "system" } };
+
+let shown = null;
+function show(dark) {
+  if (shown === dark) return;
+  shown = dark;
+  browser.theme.update(dark ? DARK : LIGHT);
+}
+show(false);
+function listen() {
+  let port;
+  try { port = browser.runtime.connectNative("glove_theme"); } catch (e) { return; }
+  port.onMessage.addListener((m) => show(!!(m && m.dark)));
+  // The helper is gone (the Glove updated, or it is not installed): try again later.
+  port.onDisconnect.addListener(() => setTimeout(listen, 30000));
+}
+listen();
+"##;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
