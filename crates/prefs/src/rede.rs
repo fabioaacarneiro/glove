@@ -399,21 +399,16 @@ impl Rede {
                 ui.fonts.draw(ui.c, "✓", rr.x + 6.0, y + 15.0, 12.0, true, ink);
             }
             ui.fonts.draw(ui.c, &n.ssid, rr.x + 22.0, y + 15.0, 12.0, n.in_use, ink);
-            // In the true colors: the dark theme's remap made the white of the chosen row (and
-            // the dark of the others) black on the dark list.
-            // (The dark ink of the other rows the remap itself turns light.)
+            // In the true colors (the dark theme's remap turned them black): white in the
+            // chosen row and, in a dark theme, in all of them; dark in a light one.
+            let glyph = if sel || glove_ui::paint::theme::dark() { Color::WHITE } else { rgba(20, 20, 20, 255) };
             let (secure, signal, gx) = (n.secure, n.signal, rr.x + rr.w);
-            let draw = |c: &mut glove_ui::paint::draw::Canvas| {
+            glove_ui::paint::draw::true_colors(ui.c, |c| {
                 if secure {
-                    lock_glyph(c, gx - 50.0, y + 4.0, ink);
+                    lock_glyph(c, gx - 50.0, y + 4.0, glyph);
                 }
-                signal_bars(c, gx - 30.0, y + 4.0, signal, ink);
-            };
-            if sel {
-                glove_ui::paint::draw::true_colors(ui.c, draw);
-            } else {
-                draw(ui.c);
-            }
+                signal_bars(c, gx - 30.0, y + 4.0, signal, glyph);
+            });
             let h = ui.hit(rr);
             if h.clicked {
                 self.sel_net = Some(k);
