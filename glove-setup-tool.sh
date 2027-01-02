@@ -918,6 +918,8 @@ package_glove_os() {
         install -m 644 "$root_dir/data/firefox/glove_theme.json" "$tmp/usr/lib/mozilla/native-messaging-hosts/glove_theme.json"
         rm -rf "$fx"
         chmod 644 "$o/firefox/glove-tema.xpi"
+        # The title bar drawn by the Glove (inTitlebar 0): the window buttons are the Glove's
+        # red, yellow and green (the Firefox draws its own gray ones otherwise).
         cat > "$tmp/etc/firefox/policies/policies.json" <<'FIM'
 {
   "policies": {
@@ -926,6 +928,9 @@ package_glove_os() {
         "installation_mode": "normal_installed",
         "install_url": "file:///usr/share/glove-os/firefox/glove-tema.xpi"
       }
+    },
+    "Preferences": {
+      "browser.tabs.inTitlebar": { "Value": 0, "Status": "default" }
     }
   }
 }
