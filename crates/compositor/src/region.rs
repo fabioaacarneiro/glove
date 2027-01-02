@@ -17,6 +17,16 @@ pub struct Frozen {
     pub scale: f64,
 }
 
+impl Frozen {
+    /// The picture fills the monitor being drawn (the same scale, the whole size): then
+    /// nothing under it shows.
+    pub fn tex_covers(&self, sc: f64, (lw, lh): (i32, i32)) -> bool {
+        (self.scale - sc).abs() < 1e-6
+            && self.pix.width() as f64 >= (lw as f64 * sc).floor()
+            && self.pix.height() as f64 >= (lh as f64 * sc).floor()
+    }
+}
+
 pub struct RegionSel {
     pub start: Option<Point<f64, Logical>>,
     pub cur: Point<f64, Logical>,

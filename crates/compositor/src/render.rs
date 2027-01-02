@@ -1099,6 +1099,11 @@ impl Glove {
         if self.region.is_some() {
             if let Some(f) = &self.freeze {
                 out.extend(mem(renderer, (0, 0).into(), &f.tex, sc));
+                // The frozen picture covers the whole monitor: the live windows, the bar and
+                // the wallpaper under it would not be seen, so they are not drawn at all.
+                if f.tex_covers(sc, self.output_size()) {
+                    return out;
+                }
             }
         }
 
