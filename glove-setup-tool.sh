@@ -905,13 +905,17 @@ package_glove_os() {
     install -m 644 "$d/glove-os-repositorio.gpg" "$tmp/usr/share/keyrings/glove-os-repositorio.gpg"
     printf 'Types: deb\nURIs: https://fabioaacarneiro.github.io/glove\nSuites: glove\nComponents: main\nSigned-By: /usr/share/keyrings/glove-os-repositorio.gpg\n' > "$tmp/etc/apt/sources.list.d/glove-os.sources"
     chmod 644 "$tmp/etc/apt/sources.list.d/glove-os.sources"
-    # O tema do Glove para o Firefox (metal escovado, como o Safari clássico), instalado
-    # e ligado para todos pelas políticas; sem assinatura da Mozilla, por isso a pref.
+    # O tema do Glove para o Firefox (claro, ou escuro no Moderno Escuro: o ajudante
+    # glove_theme diz qual), instalado para todos pelas políticas; sem assinatura da
+    # Mozilla, por isso a pref.
     if [ -x target/release/glove-art ] && has zip; then
         fx="$tmp/fx"
         target/release/glove-art firefox "$fx" >/dev/null
         mkdir -p "$o/firefox" "$tmp/etc/firefox/policies" "$tmp/etc/firefox-esr"
-        (cd "$fx" && zip -qX9 "$o/firefox/glove-tema.xpi" manifest.json metal.png)
+        (cd "$fx" && zip -qX9 "$o/firefox/glove-tema.xpi" manifest.json fundo.js)
+        mkdir -p "$tmp/usr/lib/glove-os" "$tmp/usr/lib/mozilla/native-messaging-hosts"
+        install -m 755 "$root_dir/data/firefox/glove-firefox-tema" "$tmp/usr/lib/glove-os/glove-firefox-tema"
+        install -m 644 "$root_dir/data/firefox/glove_theme.json" "$tmp/usr/lib/mozilla/native-messaging-hosts/glove_theme.json"
         rm -rf "$fx"
         chmod 644 "$o/firefox/glove-tema.xpi"
         cat > "$tmp/etc/firefox/policies/policies.json" <<'FIM'
@@ -922,9 +926,6 @@ package_glove_os() {
         "installation_mode": "normal_installed",
         "install_url": "file:///usr/share/glove-os/firefox/glove-tema.xpi"
       }
-    },
-    "Preferences": {
-      "extensions.activeThemeID": { "Value": "glove-tema@glove-os", "Status": "default" }
     }
   }
 }

@@ -1,0 +1,7 @@
+{
+  "name": "glove_theme",
+  "description": "Glove OS: whether the Glove's theme is dark, for the Glove theme of Firefox",
+  "path": "/usr/lib/glove-os/glove-firefox-tema",
+  "type": "stdio",
+  "allowed_extensions": ["glove-tema@glove-os"]
+}
