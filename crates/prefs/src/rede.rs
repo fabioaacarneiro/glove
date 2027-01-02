@@ -103,7 +103,7 @@ fn light(ui: &mut Ui, cx: f32, cy: f32, c: Color) {
 }
 
 /// Barrinhas de sinal (0 a 100).
-fn signal_bars(ui: &mut Ui, x: f32, y: f32, signal: u8, ink: Color) {
+fn signal_bars(cv: &mut glove_ui::paint::draw::Canvas, x: f32, y: f32, signal: u8, ink: Color) {
     let lit = match signal {
         0..=24 => 1,
         25..=49 => 2,
@@ -112,15 +112,15 @@ fn signal_bars(ui: &mut Ui, x: f32, y: f32, signal: u8, ink: Color) {
     };
     for k in 0..4 {
         let h = 3.0 + k as f32 * 3.0;
-        let c = if k < lit { ink } else { with_alpha(ink, 0.25) };
-        ui.c.fill_rect(x + k as f32 * 5.0, y + 12.0 - h, 3.0, h, &solid(c));
+        let col = if k < lit { ink } else { with_alpha(ink, 0.25) };
+        cv.fill_rect(x + k as f32 * 5.0, y + 12.0 - h, 3.0, h, &solid(col));
     }
 }
 
 /// Cadeado pequeno (rede com senha).
-fn lock_glyph(ui: &mut Ui, x: f32, y: f32, ink: Color) {
-    ui.c.stroke(rrect(x + 2.0, y, 6.0, 7.0, 3.0), &solid(ink), 1.4);
-    ui.c.fill(rrect(x, y + 5.0, 10.0, 8.0, 1.5), &solid(ink));
+fn lock_glyph(c: &mut glove_ui::paint::draw::Canvas, x: f32, y: f32, ink: Color) {
+    c.stroke(rrect(x + 2.0, y, 6.0, 7.0, 3.0), &solid(ink), 1.4);
+    c.fill(rrect(x, y + 5.0, 10.0, 8.0, 1.5), &solid(ink));
 }
 
 impl Rede {
@@ -399,10 +399,21 @@ impl Rede {
                 ui.fonts.draw(ui.c, "✓", rr.x + 6.0, y + 15.0, 12.0, true, ink);
             }
             ui.fonts.draw(ui.c, &n.ssid, rr.x + 22.0, y + 15.0, 12.0, n.in_use, ink);
-            if n.secure {
-                lock_glyph(ui, rr.x + rr.w - 50.0, y + 4.0, ink);
+            // In the true colors: the dark theme's remap made the white of the chosen row (and
+            // the dark of the others) black on the dark list.
+            // (The dark ink of the other rows the remap itself turns light.)
+            let (secure, signal, gx) = (n.secure, n.signal, rr.x + rr.w);
+            let draw = |c: &mut glove_ui::paint::draw::Canvas| {
+                if secure {
+                    lock_glyph(c, gx - 50.0, y + 4.0, ink);
+                }
+                signal_bars(c, gx - 30.0, y + 4.0, signal, ink);
+            };
+            if sel {
+                glove_ui::paint::draw::true_colors(ui.c, draw);
+            } else {
+                draw(ui.c);
             }
-            signal_bars(ui, rr.x + rr.w - 30.0, y + 4.0, n.signal, ink);
             let h = ui.hit(rr);
             if h.clicked {
                 self.sel_net = Some(k);
